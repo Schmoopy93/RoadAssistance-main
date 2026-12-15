@@ -268,7 +268,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     });
 
     scheduleMatchingTimeout(record.id, io);
-    scheduleAutoDispatch(record.id, breakdown.totalRsd, io);
+    scheduleAutoDispatch(record.id, breakdown!.totalRsd, io);
 
     return res.status(201).json({
       id: record.id,
