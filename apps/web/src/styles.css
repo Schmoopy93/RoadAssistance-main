@@ -438,6 +438,12 @@ button, select { font: inherit; }
   color: #ffc5c5;
 }
 
+.banner--ok {
+  background: rgba(61, 220, 151, 0.12);
+  border: 1px solid rgba(61, 220, 151, 0.28);
+  color: #b8f7d8;
+}
+
 .field {
   display: grid;
   gap: 8px;
@@ -446,6 +452,7 @@ button, select { font: inherit; }
 
 .field span { color: var(--muted); font-size: 0.9rem; }
 
+.field input,
 .field select {
   width: 100%;
   border-radius: 14px;
@@ -453,6 +460,47 @@ button, select { font: inherit; }
   background: rgba(255, 255, 255, 0.04);
   color: #fff;
   padding: 12px 14px;
+  outline: none;
+}
+
+.field input:focus,
+.field select:focus {
+  border-color: rgba(240, 162, 2, 0.55);
+}
+
+.field input::placeholder { color: #667089; }
+
+.status-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.status-chip--on {
+  background: rgba(61, 220, 151, 0.12);
+  border-color: rgba(61, 220, 151, 0.35);
+  color: var(--ok);
+}
+
+.helper-footer-actions {
+  margin-top: 22px;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
 }
 
 .inbox { margin-top: 22px; }

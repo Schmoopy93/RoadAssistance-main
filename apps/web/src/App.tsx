@@ -15,13 +15,24 @@ const CATEGORIES = [
   { value: "electrical", label: "Elektrika", hint: "Dijagnostika kvarova", code: "ELECTRICAL" },
 ] as const;
 
-const HELPER_PROFILES = [
-  { id: "provider-1", name: "Marko Pomoć", type: "P2P" },
-  { id: "provider-2", name: "AutoMaster Beograd", type: "PRO" },
-] as const;
+const HELPER_STORAGE_KEY = "pnp.helperProfile";
 
 type Mode = "driver" | "helper";
 type DriverScreen = "home" | "quote" | "waiting" | "tracking" | "complete";
+type HelperType = "ROADSIDE_HELPER" | "PROFESSIONAL";
+
+interface HelperProfile {
+  id: string;
+  name: string;
+  phone?: string;
+  type: string;
+  tier?: string;
+  verificationStatus: string;
+  workStatus: string;
+  acceptedCategories: string[];
+  ratingAverage: number;
+  serviceRadiusKm: number;
+}
 
 interface QuoteView {
   amount: number;
@@ -89,10 +100,16 @@ export default function App() {
   const [location, setLocation] = useState({ latitude: 44.8176, longitude: 20.4633 });
   const [locationLabel, setLocationLabel] = useState("Beograd · podrazumevana lokacija");
 
-  const [helperId, setHelperId] = useState<string>(HELPER_PROFILES[0].id);
+  const [helperProfile, setHelperProfile] = useState<HelperProfile | null>(null);
   const [helperOnline, setHelperOnline] = useState(false);
+  const [helperScreen, setHelperScreen] = useState<"register" | "dashboard">("register");
   const [openRequests, setOpenRequests] = useState<OpenRequest[]>([]);
   const [helperBusyId, setHelperBusyId] = useState<string | null>(null);
+  const [regName, setRegName] = useState("");
+  const [regPhone, setRegPhone] = useState("");
+  const [regType, setRegType] = useState<HelperType>("ROADSIDE_HELPER");
+  const [regRadius, setRegRadius] = useState(15);
+  const [successNote, setSuccessNote] = useState("");
 
   const socketRef = useRef<Socket | null>(null);
   const requestIdRef = useRef<string | null>(null);
@@ -100,6 +117,21 @@ export default function App() {
   useEffect(() => {
     requestIdRef.current = requestId;
   }, [requestId]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(HELPER_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as HelperProfile;
+      if (saved?.id) {
+        setHelperProfile(saved);
+        setHelperScreen("dashboard");
+        setHelperOnline(saved.workStatus === "ONLINE_AVAILABLE");
+      }
+    } catch {
+      // Ignore corrupt local cache.
+    }
+  }, []);
 
   useEffect(() => {
     if (!navigator.geolocation) return;
@@ -356,38 +388,119 @@ export default function App() {
     }
   }
 
-  async function toggleHelperOnline() {
+  function persistHelper(profile: HelperProfile) {
+    setHelperProfile(profile);
+    localStorage.setItem(HELPER_STORAGE_KEY, JSON.stringify(profile));
+  }
+
+  async function registerHelper() {
     setError("");
+    setSuccessNote("");
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/providers/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: regName.trim(),
+          phone: regPhone.trim(),
+          type: regType,
+          latitude: location.latitude,
+          longitude: location.longitude,
+          serviceRadiusKm: regRadius,
+        }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json();
+      const profile: HelperProfile = {
+        id: data.id,
+        name: data.name,
+        phone: data.phone,
+        type: data.type,
+        tier: data.tier,
+        verificationStatus: data.verificationStatus,
+        workStatus: data.workStatus,
+        acceptedCategories: data.acceptedCategories ?? [],
+        ratingAverage: data.ratingAverage ?? 5,
+        serviceRadiusKm: data.serviceRadiusKm ?? regRadius,
+      };
+      persistHelper(profile);
+      setHelperScreen("dashboard");
+      setHelperOnline(false);
+      setSuccessNote(data.message ?? "Nalog pomagača je kreiran.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Registracija nije uspela.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function toggleHelperOnline() {
+    if (!helperProfile) return;
+    setError("");
+    setSuccessNote("");
     const next = helperOnline ? "OFFLINE" : "ONLINE_AVAILABLE";
-    const res = await fetch(`${API_URL}/api/v1/providers/${helperId}/status`, {
+
+    if (next === "ONLINE_AVAILABLE") {
+      await fetch(`${API_URL}/api/v1/providers/${helperProfile.id}/location`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(location),
+      });
+    }
+
+    const res = await fetch(`${API_URL}/api/v1/providers/${helperProfile.id}/status`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ status: next }),
     });
     if (!res.ok) {
+      if (res.status === 404) {
+        logoutHelper();
+        setError("Sačuvani nalog više ne postoji na serveru (npr. posle restarta). Registrujte se ponovo.");
+        return;
+      }
       setError(await readError(res));
       return;
     }
-    setHelperOnline(!helperOnline);
-    if (!helperOnline) void refreshOpenRequests();
+    const updated = await res.json();
+    const profile = {
+      ...helperProfile,
+      workStatus: updated.workStatus,
+      verificationStatus: updated.verificationStatus ?? helperProfile.verificationStatus,
+    };
+    persistHelper(profile);
+    setHelperOnline(next === "ONLINE_AVAILABLE");
+    if (next === "ONLINE_AVAILABLE") void refreshOpenRequests();
   }
 
   async function acceptAsHelper(id: string) {
+    if (!helperProfile) return;
     setHelperBusyId(id);
     setError("");
     try {
       const res = await fetch(`${API_URL}/api/v1/requests/${id}/accept`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ providerId: helperId }),
+        body: JSON.stringify({ providerId: helperProfile.id }),
       });
       if (!res.ok) throw new Error(await readError(res));
       setOpenRequests((list) => list.filter((item) => item.id !== id));
+      setSuccessNote("Zahtev je prihvaćen. Vozač sada prati vašu lokaciju.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Prihvatanje nije uspelo.");
     } finally {
       setHelperBusyId(null);
     }
+  }
+
+  function logoutHelper() {
+    localStorage.removeItem(HELPER_STORAGE_KEY);
+    setHelperProfile(null);
+    setHelperOnline(false);
+    setHelperScreen("register");
+    setOpenRequests([]);
+    setSuccessNote("");
   }
 
   const selected = CATEGORIES.find((item) => item.value === category);
@@ -409,7 +522,12 @@ export default function App() {
           </button>
           <button
             className={mode === "helper" ? "mode-btn mode-btn--active" : "mode-btn"}
-            onClick={() => { setMode("helper"); setError(""); }}
+            onClick={() => {
+              setMode("helper");
+              setError("");
+              setSuccessNote("");
+              setHelperScreen(helperProfile ? "dashboard" : "register");
+            }}
           >
             Pomagač
           </button>
@@ -428,6 +546,17 @@ export default function App() {
               <button className="btn btn--primary" onClick={() => document.getElementById("request-panel")?.scrollIntoView({ behavior: "smooth" })}>
                 Zatraži pomoć
               </button>
+              <button
+                className="btn btn--ghost"
+                onClick={() => {
+                  setMode("helper");
+                  setError("");
+                  setSuccessNote("");
+                  setHelperScreen(helperProfile ? "dashboard" : "register");
+                }}
+              >
+                Postani pomagač
+              </button>
             </div>
           </div>
           <div className="hero-stage" aria-hidden="true">
@@ -439,6 +568,7 @@ export default function App() {
 
       <main className="shell">
         {error && <div className="banner banner--error">{error}</div>}
+        {successNote && <div className="banner banner--ok">{successNote}</div>}
 
         {mode === "driver" && screen === "home" && (
           <section className="panel" id="request-panel">
@@ -570,25 +700,94 @@ export default function App() {
           </section>
         )}
 
-        {mode === "helper" && (
-          <section className="panel">
+        {mode === "helper" && helperScreen === "register" && (
+          <section className="panel panel--narrow">
             <div className="panel-head">
-              <h2>Režim pomagača</h2>
-              <p>Primajte zahteve i prihvatite prvi koji možete.</p>
+              <h2>Registracija pomagača</h2>
+              <p>Kreirajte nalog, uključite dostupnost i primajte zahteve u radijusu.</p>
             </div>
 
             <label className="field">
-              <span>Profil</span>
-              <select value={helperId} onChange={(e) => setHelperId(e.target.value)} disabled={helperOnline}>
-                {HELPER_PROFILES.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name} · {profile.type}
-                  </option>
-                ))}
+              <span>Ime / naziv</span>
+              <input
+                value={regName}
+                onChange={(e) => setRegName(e.target.value)}
+                placeholder="npr. Marko Pomoć"
+                maxLength={80}
+              />
+            </label>
+
+            <label className="field">
+              <span>Telefon</span>
+              <input
+                value={regPhone}
+                onChange={(e) => setRegPhone(e.target.value)}
+                placeholder="06x xxx xxxx"
+                inputMode="tel"
+              />
+            </label>
+
+            <label className="field">
+              <span>Tip naloga</span>
+              <select value={regType} onChange={(e) => setRegType(e.target.value as HelperType)}>
+                <option value="ROADSIDE_HELPER">P2P pomagač (guma, akumulator, gorivo)</option>
+                <option value="PROFESSIONAL">Pro partner (šlep, zaključano, mehaničar…)</option>
               </select>
             </label>
 
-            <button className={helperOnline ? "btn btn--danger btn--block" : "btn btn--primary btn--block"} onClick={toggleHelperOnline}>
+            <label className="field">
+              <span>Radijus usluge (km)</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={regRadius}
+                onChange={(e) => setRegRadius(Number(e.target.value) || 15)}
+              />
+            </label>
+
+            <p className="note">Lokacija za registraciju: {locationLabel}</p>
+
+            <button
+              className="btn btn--primary btn--block"
+              onClick={registerHelper}
+              disabled={loading || regName.trim().length < 2 || regPhone.trim().length < 8}
+            >
+              {loading ? "Kreiram nalog..." : "Registruj se kao pomagač"}
+            </button>
+
+            {helperProfile && (
+              <button className="btn btn--ghost btn--block" onClick={() => setHelperScreen("dashboard")}>
+                Nazad na moj nalog
+              </button>
+            )}
+          </section>
+        )}
+
+        {mode === "helper" && helperScreen === "dashboard" && helperProfile && (
+          <section className="panel">
+            <div className="panel-head">
+              <h2>{helperProfile.name}</h2>
+              <p>
+                {helperProfile.tier === "PRO_PARTNER" ? "Pro partner" : "P2P pomagač"}
+                {" · "}
+                {helperProfile.verificationStatus === "VERIFIED" ? "verifikovan" : "na čekanju"}
+                {" · "}
+                radijus {helperProfile.serviceRadiusKm} km
+              </p>
+            </div>
+
+            <div className="status-chip-row">
+              <span className={helperOnline ? "status-chip status-chip--on" : "status-chip"}>
+                {helperOnline ? "ONLINE" : "OFFLINE"}
+              </span>
+              <span className="status-chip">{helperProfile.acceptedCategories.length} kategorija</span>
+            </div>
+
+            <button
+              className={helperOnline ? "btn btn--danger btn--block" : "btn btn--primary btn--block"}
+              onClick={toggleHelperOnline}
+            >
               {helperOnline ? "Idi offline" : "Uključi dostupnost"}
             </button>
 
@@ -597,7 +796,7 @@ export default function App() {
                 <h3>Otvoreni zahtevi</h3>
                 <button className="linkish" onClick={() => void refreshOpenRequests()}>Osveži</button>
               </div>
-              {!helperOnline && <p className="muted">Uključite dostupnost da biste videli inbox.</p>}
+              {!helperOnline && <p className="muted">Uključite dostupnost da primate nove zahteve.</p>}
               {helperOnline && openRequests.length === 0 && (
                 <p className="muted">Nema otvorenih zahteva. Sačekajte ili pošaljite zahtev iz režima Vozač.</p>
               )}
@@ -616,6 +815,13 @@ export default function App() {
                   </button>
                 </article>
               ))}
+            </div>
+
+            <div className="helper-footer-actions">
+              <button className="btn btn--ghost btn--block" onClick={() => setHelperScreen("register")}>
+                Registruj drugi nalog
+              </button>
+              <button className="linkish" onClick={logoutHelper}>Odjavi ovaj nalog sa uređaja</button>
             </div>
           </section>
         )}

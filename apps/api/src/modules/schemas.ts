@@ -53,6 +53,16 @@ export const providerVerifySchema = z.object({
   decision: z.enum(["VERIFIED", "REJECTED"])
 });
 
+export const providerRegisterSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  phone: z.string().min(8).max(32),
+  type: z.enum(["ROADSIDE_HELPER", "PROFESSIONAL"]),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  serviceRadiusKm: z.number().min(1).max(100).optional().default(15),
+  categories: z.array(z.string().min(2)).max(20).optional()
+});
+
 export const requestSchema = z.object({
   category: z.string().min(2),
   description: z.string().optional(),

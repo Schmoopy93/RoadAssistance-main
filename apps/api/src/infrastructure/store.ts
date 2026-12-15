@@ -80,7 +80,11 @@ export interface IStore {
   ): Promise<StoredRequest | null>;
 
   findVerifiedAvailableProviders(): Promise<StoredProvider[]>;
+  listProviders(): Promise<StoredProvider[]>;
   findProviderById(id: string): Promise<StoredProvider | null>;
+  createProvider(
+    data: Omit<StoredProvider, "id" | "available"> & { id?: string }
+  ): Promise<StoredProvider>;
   updateProvider(id: string, data: Partial<StoredProvider>): Promise<StoredProvider>;
 
   findReservationByRequestId(requestId: string): Promise<StoredReservation | null>;
@@ -185,8 +189,34 @@ class InMemoryStore implements IStore {
     );
   }
 
+  async listProviders(): Promise<StoredProvider[]> {
+    return [...this.providers.values()];
+  }
+
   async findProviderById(id: string): Promise<StoredProvider | null> {
     return this.providers.get(id) ?? null;
+  }
+
+  async createProvider(
+    data: Omit<StoredProvider, "id" | "available"> & { id?: string }
+  ): Promise<StoredProvider> {
+    const id = data.id ?? randomUUID();
+    const record: StoredProvider = {
+      id,
+      userId: data.userId,
+      name: data.name,
+      type: data.type,
+      verificationStatus: data.verificationStatus,
+      workStatus: data.workStatus,
+      acceptedCategories: data.acceptedCategories,
+      ratingAverage: data.ratingAverage,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      serviceRadiusKm: data.serviceRadiusKm,
+      available: workStatusToAvailable(data.workStatus),
+    };
+    this.providers.set(id, record);
+    return record;
   }
 
   async updateProvider(id: string, data: Partial<StoredProvider>): Promise<StoredProvider> {
@@ -310,9 +340,56 @@ class PrismaStore implements IStore {
     return providers.map(p => this.mapProvider(p));
   }
 
+  async listProviders(): Promise<StoredProvider[]> {
+    const providers = await this.prisma.providerProfile.findMany({
+      include: { user: true },
+      orderBy: { createdAt: "desc" },
+    });
+    return providers.map((p) => this.mapProvider(p));
+  }
+
   async findProviderById(id: string): Promise<StoredProvider | null> {
     const p = await this.prisma.providerProfile.findUnique({ where: { id }, include: { user: true } });
     return p ? this.mapProvider(p) : null;
+  }
+
+  async createProvider(
+    data: Omit<StoredProvider, "id" | "available"> & { id?: string }
+  ): Promise<StoredProvider> {
+    const userId = data.userId || randomUUID();
+    await this.prisma.user.upsert({
+      where: { id: userId },
+      create: {
+        id: userId,
+        role: "PROVIDER",
+        status: "ACTIVE",
+        phone: data.name.startsWith("+") ? data.name : undefined,
+      },
+      update: { role: "PROVIDER" },
+    });
+    const created = await this.prisma.providerProfile.create({
+      data: {
+        id: data.id,
+        userId,
+        type: data.type as import("../generated/prisma/client.js").ProviderType,
+        skills: data.acceptedCategories,
+        serviceRadiusKm: data.serviceRadiusKm,
+        verificationStatus: data.verificationStatus as import("../generated/prisma/client.js").VerificationStatus,
+        workStatus: data.workStatus as import("../generated/prisma/client.js").ProviderWorkStatus,
+        ratingAverage: data.ratingAverage,
+        available: workStatusToAvailable(data.workStatus),
+      },
+      include: { user: true },
+    });
+    const mapped = this.mapProvider(created);
+    return {
+      ...mapped,
+      name: data.name,
+      latitude: data.latitude,
+      longitude: data.longitude,
+      acceptedCategories: data.acceptedCategories,
+      workStatus: data.workStatus,
+    };
   }
 
   async updateProvider(id: string, data: Partial<StoredProvider>): Promise<StoredProvider> {
