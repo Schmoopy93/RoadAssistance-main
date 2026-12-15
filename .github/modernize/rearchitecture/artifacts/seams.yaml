@@ -1,0 +1,20 @@
+seams:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    description: "Payment provider adapter connects the request workflow to an external payment API."
+    source: inferred
+    cut_between:
+      migrated_side: reserve-payment
+      frozen_side: external-payment-provider
+    protocol_shift: {from: internal-rest, to: provider-sdk}
+    frozen_side_rule: "The external payment provider API must remain provider-managed; do not modify or refactor its SDK contract."
+    bridge_points:
+      - at: "reserve-payment payment adapter"
+        from_form: "POST /api/v1/payments/reservations body={requestId,amount,currency,paymentMethodId}"
+        to_form: "Payment SDK authorization call"
+        mapping_rule: "Map amount/currency/paymentMethodId to the provider authorization DTO; use requestId as the provider metadata reference."
+        edge_cases:
+          - "Authorization timeout -> preserve pending reservation and reconcile by provider reference."
+          - "Provider declines authorization -> return 402 without dispatch."
+        idempotency_retry: "Use requestId as idempotency key for authorization and reconciliation."
+        fallback: "Surface a retryable pending state; do not capture funds when authorization is unknown."
+        must_preserve: true

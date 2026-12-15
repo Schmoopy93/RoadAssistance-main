@@ -1,0 +1,175 @@
+batch_id: B02
+completed_tasks: [T003,T004]
+blocked_tasks: []
+files_changed:
+  T003:
+    - file: apps/api/src/index.ts
+      change_type: modified
+      description: Reduced entry point to app exports and server startup.
+    - file: apps/api/src/app.ts
+      change_type: created
+      description: Centralized Express, HTTP and Socket.IO composition.
+    - file: apps/api/src/infrastructure/demo-store.ts
+      change_type: created
+      description: Isolated temporary in-memory state and demo provider fixtures.
+    - file: apps/api/src/modules/schemas.ts
+      change_type: created
+      description: Centralized request validation schemas.
+    - file: apps/api/src/modules/quotes/quotes.routes.ts
+      change_type: created
+      description: Extracted quote endpoint.
+    - file: apps/api/src/modules/requests/requests.routes.ts
+      change_type: created
+      description: Extracted request create/read/accept/complete endpoints.
+    - file: apps/api/src/modules/payments/payments.routes.ts
+      change_type: created
+      description: Extracted payment reservation endpoint.
+    - file: apps/api/src/modules/providers/providers.routes.ts
+      change_type: created
+      description: Extracted provider verification endpoint.
+    - file: apps/api/src/modules/tracking/tracking.gateway.ts
+      change_type: created
+      description: Extracted Socket.IO event handlers.
+    - file: .github/modernize/rearchitecture/artifacts/project-structure.md
+      change_type: modified
+      description: Updated documented workspace and API module layout.
+  T004:
+    - file: apps/api/src/config/env.ts
+      change_type: created
+      description: Validated runtime settings and production CORS allowlist.
+    - file: apps/api/src/app.ts
+      change_type: modified
+      description: Added Helmet, request body limit, restricted CORS and readiness route.
+    - file: apps/api/src/index.ts
+      change_type: modified
+      description: Uses validated port configuration.
+    - file: apps/api/test/config.test.ts
+      change_type: created
+      description: Tests production configuration validation.
+    - file: apps/api/test/api.test.ts
+      change_type: modified
+      description: Tests readiness, security headers and CORS policy.
+    - file: apps/api/package.json
+      change_type: modified
+      description: Added Helmet dependency.
+    - file: package-lock.json
+      change_type: modified
+      description: Locked Helmet dependency.
+    - file: .nvmrc
+      change_type: created
+      description: Set Node.js 24 runtime target.
+    - file: .github/workflows/ci.yml
+      change_type: created
+      description: Added CI install, test and build steps.
+upstream_artifacts_consumed:
+  T003:
+    - artifact: .github/modernize/rearchitecture/artifacts/plan.md#T003
+      used_for: API module boundaries and route behavior-preservation scope
+    - artifact: .github/modernize/rearchitecture/artifacts/architecture_index.md
+      used_for: Unit boundaries and API contract index
+    - artifact: .github/modernize/rearchitecture/artifacts/wire_contracts.yaml
+      used_for: REST endpoint request/response contracts
+    - artifact: .github/modernize/rearchitecture/artifacts/units/create-roadside-request/behavior.yaml
+      used_for: Request validation, persistence and broadcast behavior
+    - artifact: .github/modernize/rearchitecture/artifacts/units/provider-accepts-request/behavior.yaml
+      used_for: Acceptance and verification branches
+    - artifact: .github/modernize/rearchitecture/artifacts/units/live-request-tracking/behavior.yaml
+      used_for: Socket tracking event behavior
+  T004:
+    - artifact: .github/modernize/rearchitecture/artifacts/plan.md#T004
+      used_for: Configuration, security header, CORS, readiness and CI scope
+    - artifact: .github/modernize/rearchitecture/artifacts/constitution.md
+      used_for: Secrets, privacy and commercial security constraints
+evidence_mapping:
+  T003:
+    - upstream: wire_contracts.yaml#REST endpoints
+      output: apps/api/src/modules/*/*.routes.ts
+      evidence: API regression tests and runtime route probes
+    - upstream: architecture_index.md#Implementation Guide
+      output: apps/api/src/app.ts and apps/api/src/index.ts
+      evidence: TypeScript build passes
+  T004:
+    - upstream: plan.md#REQ-023
+      output: apps/api/src/config/env.ts and apps/api/src/app.ts
+      evidence: config tests and runtime allowed/denied CORS probes
+    - upstream: plan.md#REQ-020
+      output: GET /api/health/ready
+      evidence: Runtime readiness probe returns 200
+source_references:
+  T003:
+    source_files:
+      - file: apps/api/src/index.ts
+        methods_read:
+          - "GET /api/health"
+          - "POST /api/v1/quotes"
+          - "POST /api/v1/requests"
+          - "GET /api/v1/requests/:id"
+          - "POST /api/v1/requests/:id/accept"
+          - "POST /api/v1/payments/reservations"
+          - "POST /api/v1/requests/:id/complete"
+          - "POST /api/v1/providers/:id/verify"
+          - "tracking.subscribe"
+          - "tracking.location"
+    branches_preserved: 24
+    notes: "Route and event logic was moved without intentional behavior changes; counts above cover explicit conditional branches including provider eligibility filtering."
+traceability:
+  - requirement: REQ-012
+    plan_item: "1.1"
+    task: T003
+    files: [apps/api/src/app.ts, apps/api/src/index.ts]
+    status: completed
+  - requirement: REQ-020
+    plan_item: "1.1"
+    task: T003
+    files: [apps/api/src/app.ts]
+    status: partial
+  - requirement: REQ-023
+    plan_item: "1.1"
+    task: T003
+    files: [apps/api/src/modules/]
+    status: partial
+  - requirement: REQ-024
+    plan_item: "1.1"
+    task: T003
+    files: [apps/api/src/index.ts]
+    status: partial
+  - requirement: REQ-020
+    plan_item: "1.1"
+    task: T004
+    files: [apps/api/src/app.ts, .github/workflows/ci.yml]
+    status: partial
+  - requirement: REQ-023
+    plan_item: "1.1"
+    task: T004
+    files: [apps/api/src/config/env.ts, apps/api/src/app.ts]
+    status: partial
+protocol_violation: false
+errors: []
+warnings:
+  - severity: HIGH
+    message: "T003 is structural only; API still has in-memory state, wildcard CORS and unauthenticated operations. Do not expose it publicly."
+  - severity: MEDIUM
+    message: "Payment, identity and pilot policy decisions remain prerequisites for their planned components."
+endpoint_probes:
+  - {method: GET, path: /api/health, status: 200, result: PASS}
+  - {method: GET, path: /api/health/ready, status: 200, result: PASS}
+  - {method: POST, path: /api/v1/quotes, status: 200, result: PASS}
+  - {method: POST, path: /api/v1/requests, status: 201, result: PASS}
+  - {method: GET, path: "/api/v1/requests/:id", status: 200, result: PASS}
+  - {method: POST, path: "/api/v1/requests/:id/accept", status: 200, result: PASS}
+  - {method: POST, path: /api/v1/payments/reservations, status: 201, result: PASS}
+  - {method: POST, path: "/api/v1/requests/:id/complete", status: 200, result: PASS}
+  - {method: POST, path: "/api/v1/providers/:id/verify", status: 200, result: PASS}
+test_results:
+  T003:
+    command: "npm test -w @pomoc-na-putu/api; npm run build -w @pomoc-na-putu/api"
+    passed: 3
+    failed: 0
+    skipped: 0
+    failures: []
+  T004:
+    command: "npm test; npm run build"
+    passed: 7
+    failed: 0
+    skipped: 0
+    failures: []

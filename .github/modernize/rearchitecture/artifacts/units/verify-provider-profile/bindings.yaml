@@ -1,0 +1,8 @@
+unit: verify-provider-profile
+bindings:
+  - type: route-declaration
+    name: "POST /api/v1/providers/:id/verify"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    target: "ProviderVerificationController.verify"
+    must_appear_in_target: true
+runtime_config: []

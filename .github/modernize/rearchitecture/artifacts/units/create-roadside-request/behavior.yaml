@@ -1,0 +1,27 @@
+unit: create-roadside-request
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    effect: "Create a roadside request, persist GPS coordinates and emit request.created."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    condition: "GPS unavailable or accuracy too poor"
+    behavior: "Ask for manual location before broadcasting."
+    must_preserve: true
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    condition: "Guest customer starts a request"
+    behavior: "Allow request creation while preserving a later login/account attachment path."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    trigger: "Unsupported category or invalid location"
+    outcome: "Return validation error and keep the request unsaved."
+    contract: "400 validation response"
+    must_preserve: true
+concurrency:
+  model: event-loop
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    scope: "Request and initial quote creation are committed atomically."
+    isolation: "default database isolation"
+    must_preserve: true

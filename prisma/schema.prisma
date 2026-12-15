@@ -1,0 +1,391 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../apps/api/src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  CUSTOMER
+  PROVIDER
+  OPERATOR
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  FLAGGED
+  BANNED_CASH
+}
+
+enum ProviderType {
+  ROADSIDE_HELPER
+  PROFESSIONAL
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum ProviderWorkStatus {
+  OFFLINE
+  ONLINE_AVAILABLE
+  EN_ROUTE
+  ON_SITE
+}
+
+enum RequestStatus {
+  CREATED
+  MATCHING
+  ASSIGNED
+  EN_ROUTE
+  ON_SITE
+  COMPLETED
+  CANCELLED
+}
+
+enum OfferStatus {
+  SENT
+  ACCEPTED
+  DECLINED
+  EXPIRED
+}
+
+enum ReservationStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  CANCELLED
+  REFUNDED
+  FAILED
+}
+
+enum AuthIdentityStatus {
+  PENDING
+  VERIFIED
+  DISABLED
+}
+
+enum DocumentReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum LedgerEntryType {
+  TOPUP
+  WELCOME_BONUS
+  RESERVE
+  CAPTURE
+  REFUND
+  PENALTY
+}
+
+enum SubscriptionPlanCode {
+  FREE_CREDITS
+  PRO_MONTHLY
+  ZONE_PARTNER
+}
+
+model User {
+  id               String            @id @default(uuid()) @db.Uuid
+  phone            String?           @unique @db.VarChar(32)
+  email            String?           @unique @db.VarChar(320)
+  role             UserRole          @default(CUSTOMER)
+  status           UserStatus        @default(ACTIVE)
+  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
+  providerProfile  ProviderProfile?
+  vehicleProfile   VehicleProfile?
+  authIdentities   AuthIdentity[]
+  customerRequests RoadsideRequest[] @relation("RequestCustomer")
+  ratingsGiven     Rating[]          @relation("RatingFrom")
+  ratingsReceived  Rating[]          @relation("RatingTo")
+  auditEvents      AuditEvent[]      @relation("AuditActor")
+
+  @@map("users")
+}
+
+model VehicleProfile {
+  id                    String   @id @default(uuid()) @db.Uuid
+  userId                String   @unique @db.Uuid
+  make                  String   @db.VarChar(80)
+  model                 String   @db.VarChar(80)
+  fuelType              String   @db.VarChar(40)
+  licensePlateOptional  String?  @db.VarChar(32)
+  createdAt             DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(3)
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("vehicle_profiles")
+}
+
+model AuthIdentity {
+  id         String             @id @default(uuid()) @db.Uuid
+  userId     String             @db.Uuid
+  issuer     String             @db.VarChar(100)
+  subject    String             @db.VarChar(255)
+  status     AuthIdentityStatus @default(PENDING)
+  verifiedAt DateTime?          @db.Timestamptz(3)
+  createdAt  DateTime           @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime           @updatedAt @db.Timestamptz(3)
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([issuer, subject])
+  @@index([userId])
+  @@map("auth_identities")
+}
+
+model ProviderProfile {
+  id                  String               @id @default(uuid()) @db.Uuid
+  userId              String               @unique @db.Uuid
+  type                ProviderType
+  skills              String[]             @default([])
+  serviceRadiusKm     Decimal              @db.Decimal(6, 2)
+  verificationStatus  VerificationStatus   @default(PENDING)
+  workStatus          ProviderWorkStatus   @default(OFFLINE)
+  ratingAverage       Decimal              @default(0) @db.Decimal(3, 2)
+  available           Boolean              @default(false)
+  createdAt           DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime             @updatedAt @db.Timestamptz(3)
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  requests            RoadsideRequest[]    @relation("RequestProvider")
+  offers              ProviderOffer[]
+  assignments         Assignment[]
+  locationUpdates     LocationUpdate[]
+  paymentReservations PaymentReservation[]
+  documents           ProviderDocument[]
+  wallet              ProviderWallet?
+  subscription        ProviderSubscription?
+
+  @@index([verificationStatus, available])
+  @@index([verificationStatus, workStatus])
+  @@map("provider_profiles")
+}
+
+model ProviderWallet {
+  id               String        @id @default(uuid()) @db.Uuid
+  providerId       String        @unique @db.Uuid
+  availableCredits Decimal       @default(0) @db.Decimal(12, 2)
+  reservedCredits  Decimal       @default(0) @db.Decimal(12, 2)
+  updatedAt        DateTime      @updatedAt @db.Timestamptz(3)
+  provider         ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  ledger           WalletLedger[]
+
+  @@map("provider_wallets")
+}
+
+model WalletLedger {
+  id                    String           @id @default(uuid()) @db.Uuid
+  walletId              String           @db.Uuid
+  entryType             LedgerEntryType
+  amountRsd             Decimal          @db.Decimal(12, 2)
+  balanceAfterAvailable Decimal          @db.Decimal(12, 2)
+  balanceAfterReserved  Decimal          @db.Decimal(12, 2)
+  requestId             String?          @db.Uuid
+  idempotencyKey        String           @unique @db.VarChar(255)
+  note                  String?          @db.VarChar(500)
+  createdAt             DateTime         @default(now()) @db.Timestamptz(3)
+  wallet                ProviderWallet   @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  request               RoadsideRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+
+  @@index([walletId, createdAt])
+  @@index([requestId, entryType])
+  @@map("wallet_ledger")
+}
+
+model ProviderSubscription {
+  id          String               @id @default(uuid()) @db.Uuid
+  providerId  String               @unique @db.Uuid
+  plan        SubscriptionPlanCode @default(FREE_CREDITS)
+  activeFrom  DateTime             @db.Timestamptz(3)
+  activeTo    DateTime?            @db.Timestamptz(3)
+  zoneCode    String?              @db.VarChar(100)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime             @updatedAt @db.Timestamptz(3)
+  provider    ProviderProfile      @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@index([plan, activeTo])
+  @@map("provider_subscriptions")
+}
+
+model RoadsideRequest {
+  id                     String              @id @default(uuid()) @db.Uuid
+  customerId             String              @db.Uuid
+  providerId             String?             @db.Uuid
+  category               String              @db.VarChar(80)
+  description            String?             @db.Text
+  latitude               Decimal             @db.Decimal(9, 6)
+  longitude              Decimal             @db.Decimal(9, 6)
+  status                 RequestStatus       @default(CREATED)
+  quoteAmount            Decimal             @db.Decimal(12, 2)
+  currency               String              @default("RSD") @db.Char(3)
+  etaMinutes             Int
+  completionPinHash      String?             @db.VarChar(255)
+  completionPinExpiresAt DateTime?           @db.Timestamptz(3)
+  createdAt              DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime            @updatedAt @db.Timestamptz(3)
+  customer               User                @relation("RequestCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  provider               ProviderProfile?    @relation("RequestProvider", fields: [providerId], references: [id], onDelete: SetNull)
+  quote                  Quote?
+  offers                 ProviderOffer[]
+  assignment             Assignment?
+  locationUpdates        LocationUpdate[]
+  paymentReservation     PaymentReservation?
+  ratings                Rating[]
+  walletLedgerEntries    WalletLedger[]
+
+  @@index([customerId, createdAt])
+  @@index([providerId, status])
+  @@index([status, createdAt])
+  @@map("roadside_requests")
+}
+
+model Quote {
+  id         String          @id @default(uuid()) @db.Uuid
+  requestId  String          @unique @db.Uuid
+  amount     Decimal         @db.Decimal(12, 2)
+  currency   String          @default("RSD") @db.Char(3)
+  etaMinutes Int
+  expiresAt  DateTime        @db.Timestamptz(3)
+  createdAt  DateTime        @default(now()) @db.Timestamptz(3)
+  request    RoadsideRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@map("quotes")
+}
+
+model ProviderOffer {
+  id          String          @id @default(uuid()) @db.Uuid
+  requestId   String          @db.Uuid
+  providerId  String          @db.Uuid
+  status      OfferStatus     @default(SENT)
+  sentAt      DateTime        @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime        @db.Timestamptz(3)
+  respondedAt DateTime?       @db.Timestamptz(3)
+  request     RoadsideRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  provider    ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, providerId])
+  @@index([providerId, status, expiresAt])
+  @@map("provider_offers")
+}
+
+model Assignment {
+  id          String          @id @default(uuid()) @db.Uuid
+  requestId   String          @unique @db.Uuid
+  providerId  String          @db.Uuid
+  acceptedAt  DateTime        @default(now()) @db.Timestamptz(3)
+  completedAt DateTime?       @db.Timestamptz(3)
+  request     RoadsideRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  provider    ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@index([providerId, acceptedAt])
+  @@map("assignments")
+}
+
+model LocationUpdate {
+  id         String          @id @default(uuid()) @db.Uuid
+  requestId  String          @db.Uuid
+  providerId String          @db.Uuid
+  latitude   Decimal         @db.Decimal(9, 6)
+  longitude  Decimal         @db.Decimal(9, 6)
+  heading    Decimal?        @db.Decimal(6, 2)
+  speed      Decimal?        @db.Decimal(7, 3)
+  recordedAt DateTime        @default(now()) @db.Timestamptz(3)
+  request    RoadsideRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@index([requestId, recordedAt])
+  @@index([providerId, recordedAt])
+  @@map("location_updates")
+}
+
+model PaymentReservation {
+  id                String            @id @default(uuid()) @db.Uuid
+  requestId         String            @unique @db.Uuid
+  providerId        String?           @db.Uuid
+  amount            Decimal           @db.Decimal(12, 2)
+  currency          String            @default("RSD") @db.Char(3)
+  providerReference String?           @unique @db.VarChar(255)
+  status            ReservationStatus @default(PENDING)
+  authorizedAt      DateTime?         @db.Timestamptz(3)
+  capturedAt        DateTime?         @db.Timestamptz(3)
+  cancelledAt       DateTime?         @db.Timestamptz(3)
+  createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @db.Timestamptz(3)
+  request           RoadsideRequest   @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  provider          ProviderProfile?  @relation(fields: [providerId], references: [id], onDelete: SetNull)
+  events            PaymentEvent[]
+
+  @@index([status, createdAt])
+  @@map("payment_reservations")
+}
+
+model PaymentEvent {
+  id              String             @id @default(uuid()) @db.Uuid
+  reservationId   String             @db.Uuid
+  provider        String             @db.VarChar(100)
+  providerEventId String             @db.VarChar(255)
+  eventType       String             @db.VarChar(100)
+  idempotencyKey  String             @unique @db.VarChar(255)
+  metadata        Json?              @db.JsonB
+  processedAt     DateTime?          @db.Timestamptz(3)
+  createdAt       DateTime           @default(now()) @db.Timestamptz(3)
+  reservation     PaymentReservation @relation(fields: [reservationId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, providerEventId])
+  @@index([reservationId, createdAt])
+  @@map("payment_events")
+}
+
+model Rating {
+  id         String          @id @default(uuid()) @db.Uuid
+  requestId  String          @db.Uuid
+  fromUserId String          @db.Uuid
+  toUserId   String          @db.Uuid
+  score      Int
+  comment    String?         @db.VarChar(2000)
+  createdAt  DateTime        @default(now()) @db.Timestamptz(3)
+  request    RoadsideRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  fromUser   User            @relation("RatingFrom", fields: [fromUserId], references: [id], onDelete: Restrict)
+  toUser     User            @relation("RatingTo", fields: [toUserId], references: [id], onDelete: Restrict)
+
+  @@unique([requestId, fromUserId])
+  @@index([toUserId, createdAt])
+  @@map("ratings")
+}
+
+model ProviderDocument {
+  id           String               @id @default(uuid()) @db.Uuid
+  providerId   String               @db.Uuid
+  documentType String               @db.VarChar(100)
+  storageKey   String               @unique @db.VarChar(512)
+  reviewStatus DocumentReviewStatus @default(PENDING)
+  expiresAt    DateTime?            @db.Timestamptz(3)
+  reviewedAt   DateTime?            @db.Timestamptz(3)
+  createdAt    DateTime             @default(now()) @db.Timestamptz(3)
+  provider     ProviderProfile      @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@index([providerId, reviewStatus])
+  @@map("provider_documents")
+}
+
+model AuditEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorId     String?  @db.Uuid
+  action      String   @db.VarChar(120)
+  subjectType String   @db.VarChar(100)
+  subjectId   String   @db.Uuid
+  metadata    Json?    @db.JsonB
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  actor       User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([subjectType, subjectId, createdAt])
+  @@map("audit_events")
+}

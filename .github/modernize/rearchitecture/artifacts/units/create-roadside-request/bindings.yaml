@@ -1,0 +1,15 @@
+unit: create-roadside-request
+bindings:
+  - type: route-declaration
+    name: "POST /api/v1/requests"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    target: "RoadsideRequestController.create"
+    must_appear_in_target: true
+    notes: "Mobile and web clients use the same route."
+runtime_config:
+  - key: "REQUEST_LOCATION_ACCURACY_METERS"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    source: env
+    default_value: "100"
+    must_appear_in_target: true
+    notes: "Maximum accepted GPS accuracy for automatic location."

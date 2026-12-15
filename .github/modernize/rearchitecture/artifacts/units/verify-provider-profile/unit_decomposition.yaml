@@ -1,0 +1,6 @@
+unit: verify-provider-profile
+commit: false
+candidate_splits:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    drivers: [concern_split]
+    rationale: "Document verification and operational approval policy can be separated from provider profile management."

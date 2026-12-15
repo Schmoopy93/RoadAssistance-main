@@ -1,0 +1,13 @@
+unit: provider-accepts-request
+bindings:
+  - type: route-declaration
+    name: "POST /api/v1/requests/:id/accept"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    target: "ProviderAssignmentController.accept"
+    must_appear_in_target: true
+runtime_config:
+  - key: "ASSIGNMENT_LOCK_TIMEOUT_MS"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    source: env
+    default_value: "3000"
+    must_appear_in_target: true

@@ -1,0 +1,142 @@
+contracts:
+  - name: create-roadside-request
+    unit: create-roadside-request
+    type: rest
+    stability: frozen
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    contract:
+      method: POST
+      path: /api/v1/requests
+      request: "{category, description?, location:{latitude,longitude,accuracy}, paymentMethodId?}"
+      response: "{id, status:'broadcast', quote:{amount,currency,etaMinutes}, expiresAt}"
+      error: "400 invalid location/category; 401 unauthenticated optional guest flow"
+      auth: "guest flow allowed; authenticated customer preferred"
+    target_contract:
+      method: "POST /api/v1/requests"
+      notes: "Create in broadcast state and return the fixed quote and ETA."
+    semantic_divergence: []
+
+  - name: quote-and-eta
+    unit: calculate-quote-and-eta
+    type: rest
+    stability: frozen
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    contract:
+      method: POST
+      path: /api/v1/quotes
+      request: "{category, location:{latitude,longitude}}"
+      response: "{amount,currency:'RSD',etaMinutes}"
+      error: "400 unsupported category; 422 location outside MVP coverage"
+      auth: "public or customer"
+    target_contract:
+      method: "POST /api/v1/quotes"
+      notes: "P2P fixed range 1500-2500 RSD; professional fixed quote 3500-9000+ RSD."
+    semantic_divergence:
+      - field: "amount"
+        issue: "Return integer RSD minor-unit value; do not introduce decimal currency semantics."
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+
+  - name: provider-broadcast
+    unit: broadcast-nearby-providers
+    type: websocket
+    stability: frozen
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    contract:
+      method: PUBLISH
+      path: "/ws/provider/requests"
+      request: "{requestId, category, location, quote, expiresAt}"
+      response: "{offerId,status:'sent'}"
+      error: "No provider availability: return a retryable no-match state."
+      auth: "JWT provider session"
+    target_contract:
+      method: "WebSocket provider.request event"
+      notes: "Broadcast concurrently to eligible nearby providers."
+    semantic_divergence: []
+
+  - name: accept-request
+    unit: provider-accepts-request
+    type: rest
+    stability: frozen
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    contract:
+      method: POST
+      path: "/api/v1/requests/:id/accept"
+      request: "{providerId, offerId}"
+      response: "{id,status:'accepted',provider:{id,name,rating,etaMinutes}}"
+      error: "409 already accepted; 403 unverified provider"
+      auth: "JWT provider session"
+    target_contract:
+      method: "POST /api/v1/requests/:id/accept"
+      notes: "Atomic first-accept wins assignment."
+    semantic_divergence: []
+
+  - name: live-tracking
+    unit: live-request-tracking
+    type: websocket
+    stability: frozen
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    contract:
+      method: SUBSCRIBE
+      path: "/ws/requests/:id"
+      request: "{requestId}"
+      response: "{providerLocation,heading,etaMinutes,status}"
+      error: "403 not party to request; 404 request not found"
+      auth: "JWT customer/provider session"
+    target_contract:
+      method: "WebSocket tracking.location event"
+      notes: "Only assigned customer and provider may subscribe."
+    semantic_divergence: []
+
+  - name: payment-reservation
+    unit: reserve-payment
+    type: rest
+    stability: frozen
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    contract:
+      method: POST
+      path: /api/v1/payments/reservations
+      request: "{requestId, amount,currency,paymentMethodId}"
+      response: "{id,status:'authorized',amount,currency}"
+      error: "402 authorization failed; 409 already reserved"
+      auth: "JWT customer session"
+    target_contract:
+      method: "POST /api/v1/payments/reservations"
+      notes: "Reserve funds before provider dispatch."
+    semantic_divergence:
+      - field: "providerReference"
+        issue: "Store the third-party payment ID without exposing it to clients."
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+
+  - name: complete-request
+    unit: complete-and-rate
+    type: rest
+    stability: must_preserve
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    contract:
+      method: POST
+      path: "/api/v1/requests/:id/complete"
+      request: "{pin, rating?, comment?}"
+      response: "{id,status:'completed',capturedAmount}"
+      error: "400 invalid PIN; 409 already completed"
+      auth: "JWT customer/provider session"
+    target_contract:
+      method: "POST /api/v1/requests/:id/complete"
+      notes: "PIN validation and payment capture must occur in one completed workflow."
+    semantic_divergence: []
+
+  - name: provider-verification
+    unit: verify-provider-profile
+    type: rest
+    stability: must_preserve
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    contract:
+      method: POST
+      path: "/api/v1/providers/:id/verify"
+      request: "{decision:'verified|rejected',reason?}"
+      response: "{id,verificationStatus}"
+      error: "403 admin required; 404 provider not found"
+      auth: "JWT admin session"
+    target_contract:
+      method: "POST /api/v1/providers/:id/verify"
+      notes: "Only verified providers receive broadcasted requests."
+    semantic_divergence: []

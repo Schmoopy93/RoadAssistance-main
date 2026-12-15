@@ -1,0 +1,23 @@
+unit: reserve-payment
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    effect: "Reserve funds before provider dispatch."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    condition: "Payment authorization fails"
+    behavior: "Do not assign or dispatch the provider."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    trigger: "Payment provider timeout"
+    outcome: "Return retryable pending state and reconcile by provider reference."
+    contract: "202 pending or 504 timeout"
+    must_preserve: true
+concurrency:
+  model: async
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    scope: "Reservation and request payment state are reconciled atomically only after authorization result."
+    isolation: "serializable for reservation row"
+    must_preserve: true

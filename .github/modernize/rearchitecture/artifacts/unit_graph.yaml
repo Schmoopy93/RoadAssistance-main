@@ -1,0 +1,152 @@
+units:
+  - name: create-roadside-request
+    trigger: page
+    trigger_detail: "POST /api/v1/requests"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 5
+    exported_signature:
+      - method: "Promise<RoadsideRequest> RoadsideRequestService.create(CreateRoadsideRequestInput)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+        stability: must_preserve
+    dynamic_entrypoints: []
+    depends_on:
+      - unit: broadcast-nearby-providers
+        via: "emit request.created"
+      - unit: calculate-quote-and-eta
+        via: "POST /api/v1/quotes"
+    shared_refs:
+      - module: location-context
+        used_fields: [coordinates, accuracy]
+      - module: pricing-policy
+        used_fields: [fixedPrice, category]
+
+  - name: calculate-quote-and-eta
+    trigger: api
+    trigger_detail: "POST /api/v1/quotes"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 5
+    exported_signature:
+      - method: "Promise<Quote> PricingService.quote(QuoteInput)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+        stability: frozen
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: location-context
+        used_fields: [coordinates]
+      - module: pricing-policy
+        used_fields: [fixedPrice, category, currency]
+
+  - name: broadcast-nearby-providers
+    trigger: handler
+    trigger_detail: "Roadside request created event"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 3
+    exported_signature:
+      - method: "Promise<void> ProviderBroadcastService.broadcast(RequestCreatedEvent)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+        stability: must_preserve
+    dynamic_entrypoints: []
+    depends_on:
+      - unit: provider-accepts-request
+        via: "WebSocket provider.offer.accepted"
+    shared_refs:
+      - module: location-context
+        used_fields: [coordinates, radius]
+      - module: notification-contract
+        used_fields: [push, websocket]
+
+  - name: provider-accepts-request
+    trigger: api
+    trigger_detail: "POST /api/v1/requests/:id/accept"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 5
+    exported_signature:
+      - method: "Promise<AcceptedRequest> RequestService.accept(AcceptRequestInput)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+        stability: frozen
+    dynamic_entrypoints: []
+    depends_on:
+      - unit: live-request-tracking
+        via: "provider assigned event"
+      - unit: reserve-payment
+        via: "POST /api/v1/payments/reservations"
+    shared_refs:
+      - module: identity-context
+        used_fields: [providerId, verificationStatus]
+
+  - name: live-request-tracking
+    trigger: api
+    trigger_detail: "WebSocket /ws/requests/:id"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 5
+    exported_signature:
+      - method: "Promise<Subscription> TrackingService.subscribe(TrackingSubscription)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+        stability: must_preserve
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: location-context
+        used_fields: [coordinates, heading, updatedAt]
+      - module: notification-contract
+        used_fields: [websocket]
+
+  - name: reserve-payment
+    trigger: api
+    trigger_detail: "POST /api/v1/payments/reservations"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 6
+    exported_signature:
+      - method: "Promise<PaymentReservation> PaymentService.reserve(PaymentReservationInput)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+        stability: frozen
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: pricing-policy
+        used_fields: [fixedPrice, currency]
+      - module: identity-context
+        used_fields: [customerId]
+
+  - name: complete-and-rate
+    trigger: api
+    trigger_detail: "POST /api/v1/requests/:id/complete"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 5
+    exported_signature:
+      - method: "Promise<CompletedRequest> RequestService.complete(CompleteRequestInput)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+        stability: must_preserve
+    dynamic_entrypoints: []
+    depends_on:
+      - unit: reserve-payment
+        via: "capture reservation"
+    shared_refs:
+      - module: identity-context
+        used_fields: [customerId, providerId]
+      - module: pricing-policy
+        used_fields: [fixedPrice]
+
+  - name: verify-provider-profile
+    trigger: api
+    trigger_detail: "POST /api/v1/providers/:id/verify"
+    source_anchors:
+      - path: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx"
+        line: 7
+    exported_signature:
+      - method: "Promise<ProviderProfile> ProviderService.updateVerification(VerificationInput)"
+        source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+        stability: must_preserve
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: identity-context
+        used_fields: [providerId, verificationStatus]

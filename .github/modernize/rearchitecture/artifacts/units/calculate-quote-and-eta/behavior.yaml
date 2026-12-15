@@ -1,0 +1,27 @@
+unit: calculate-quote-and-eta
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    effect: "Calculate a fixed price and ETA before customer confirmation."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    condition: "Roadside-helper P2P category"
+    behavior: "Price within 1500-2500 RSD."
+    must_preserve: true
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    condition: "Professional service category"
+    behavior: "Quote within 3500-9000+ RSD."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    trigger: "Pricing or ETA cannot be computed"
+    outcome: "Do not create a misleading fixed quote."
+    contract: "422 pricing unavailable"
+    must_preserve: true
+concurrency:
+  model: async
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    scope: "Quote calculation is read-only."
+    isolation: "none"
+    must_preserve: false

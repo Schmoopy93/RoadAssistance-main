@@ -1,0 +1,19 @@
+unit: broadcast-nearby-providers
+bindings:
+  - type: listener
+    name: "request.created"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    target: "ProviderBroadcastHandler"
+    must_appear_in_target: true
+    notes: "Event must trigger geospatial provider selection."
+runtime_config:
+  - key: "BROADCAST_RADIUS_KM"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    source: env
+    default_value: "10"
+    must_appear_in_target: true
+  - key: "BROADCAST_EXPIRY_SECONDS"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    source: env
+    default_value: "30"
+    must_appear_in_target: true

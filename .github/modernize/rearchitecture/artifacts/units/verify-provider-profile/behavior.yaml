@@ -1,0 +1,27 @@
+unit: verify-provider-profile
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    effect: "Set provider verification status and gate access to broadcasts."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    condition: "Verification approved"
+    behavior: "Enable provider to receive nearby requests."
+    must_preserve: true
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    condition: "Verification rejected"
+    behavior: "Keep provider inactive and record reason."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    trigger: "Non-admin calls verification"
+    outcome: "Return 403."
+    contract: "403"
+    must_preserve: true
+concurrency:
+  model: async
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    scope: "Verification status and audit reason are committed atomically."
+    isolation: "default database isolation"
+    must_preserve: true

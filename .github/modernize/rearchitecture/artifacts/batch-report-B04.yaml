@@ -1,0 +1,115 @@
+batch_id: B04
+completed_tasks: [T011, T015]
+blocked_tasks: []
+files_changed:
+  T011:
+    - file: packages/shared/src/pricing.ts
+      change_type: modified
+      description: Added typed fixed-price rules and explicit invalid category/tier errors.
+    - file: packages/shared/src/index.ts
+      change_type: modified
+      description: Exported pricing errors.
+    - file: apps/api/src/domain/pricing.service.ts
+      change_type: modified
+      description: Exposed the typed pricing rules through the API domain service.
+    - file: apps/api/src/modules/quotes/quotes.routes.ts
+      change_type: modified
+      description: Returned 422 for unsupported categories.
+  T015:
+    - file: apps/api/src/domain/request-state-machine.ts
+      change_type: modified
+      description: Implemented the AssistanceRequest lifecycle and cancellation outcomes.
+    - file: apps/api/src/modules/requests/requests.routes.ts
+      change_type: modified
+      description: Applied wallet operations before lifecycle mutations and removed silent failures.
+    - file: apps/api/test/api.test.ts
+      change_type: modified
+      description: Covered the full assigned, en-route, on-site and completed flow.
+  T006:
+    - file: apps/api/src/domain/wallet.service.ts
+      change_type: modified
+      description: Added atomic idempotent wallet mutations and immutable ledger reads.
+    - file: prisma/schema.prisma
+      change_type: modified
+      description: Added wallet balances and ledger snapshots.
+    - file: prisma/migrations/20261215000000_wallet_subscription_state/migration.sql
+      change_type: modified
+      description: Added database constraints, request relation and immutable ledger trigger.
+    - file: apps/api/src/modules/wallet/wallet.routes.ts
+      change_type: modified
+      description: Added GET /api/v1/wallet/:providerId/ledger.
+    - file: apps/api/test/domain.test.ts
+      change_type: added
+      description: Covered lifecycle, pricing, wallet balances, idempotency and ledger entries.
+upstream_artifacts_consumed:
+  T011:
+    - artifact: spec.md
+      used_for: Fixed-price categories and provider eligibility.
+    - artifact: plan.md#Step-2.1
+      used_for: Typed tariff configuration and immutable quote rules.
+  T015:
+    - artifact: spec.md#US4
+      used_for: Completion and payment behavior.
+    - artifact: constitution.md
+      used_for: Capture only after valid completion.
+  T006:
+    - artifact: user request
+      used_for: Wallet ledger, credits, reserve/capture/refund and transactional consistency.
+    - artifact: data-model.md
+      used_for: Provider wallet and append-only financial state.
+test_results:
+  command: "npm test; npm run build; prisma validate"
+  passed: 13
+  failed: 0
+  skipped: 0
+  failures: []
+traceability:
+  - requirement: REQ-002
+    plan_item: "2.1"
+    task: T011
+    files: [packages/shared/src/pricing.ts, apps/api/src/modules/quotes/quotes.routes.ts]
+    status: completed
+  - requirement: REQ-003
+    plan_item: "2.1"
+    task: T011
+    files: [packages/shared/src/pricing.ts]
+    status: completed
+  - requirement: REQ-004
+    plan_item: "2.1"
+    task: T011
+    files: [packages/shared/src/pricing.ts]
+    status: completed
+  - requirement: REQ-014
+    plan_item: "2.3"
+    task: T015
+    files: [apps/api/src/domain/request-state-machine.ts, prisma/schema.prisma]
+    status: completed
+  - requirement: REQ-017
+    plan_item: "2.3"
+    task: T015
+    files: [apps/api/src/modules/requests/requests.routes.ts]
+    status: completed
+  - requirement: REQ-019
+    plan_item: "1.2"
+    task: T006
+    files: [apps/api/src/domain/wallet.service.ts, prisma/migrations/20261215000000_wallet_subscription_state/migration.sql]
+    status: partial
+protocol_violation: false
+errors: []
+warnings:
+  - severity: HIGH
+    message: "The PostgreSQL migration was validated but not applied against a live database."
+  - severity: MEDIUM
+    message: "The fixed completion PIN remains a prototype value; secure PIN generation and delivery are not part of this backend/domain batch."
+endpoint_probes:
+  - {method: GET, path: /api/health, status: 200, result: PASS}
+  - {method: POST, path: /api/v1/quotes, status: 200, result: PASS}
+  - {method: POST, path: /api/v1/quotes, status: 422, result: PASS}
+  - {method: POST, path: /api/v1/wallet/topup, status: 201, result: PASS}
+  - {method: GET, path: "/api/v1/wallet/:providerId/ledger", status: 200, result: PASS}
+validation:
+  passed: true
+  schema_valid: true
+  build_passed: true
+  tests_passed: true
+  migration_applied: false

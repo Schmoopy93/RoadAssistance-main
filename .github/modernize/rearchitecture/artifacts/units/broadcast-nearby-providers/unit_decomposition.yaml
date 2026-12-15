@@ -1,0 +1,6 @@
+unit: broadcast-nearby-providers
+commit: false
+candidate_splits:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    drivers: [execution_model_split, nfr_split]
+    rationale: "Geospatial selection and external push fanout have separate failure and scaling characteristics."

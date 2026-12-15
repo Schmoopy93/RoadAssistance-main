@@ -1,0 +1,18 @@
+unit: live-request-tracking
+bindings:
+  - type: route-declaration
+    name: "WebSocket /ws/requests/:id"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    target: "TrackingGateway"
+    must_appear_in_target: true
+runtime_config:
+  - key: "LOCATION_UPDATE_INTERVAL_SECONDS"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    source: env
+    default_value: "5"
+    must_appear_in_target: true
+  - key: "LOCATION_STALE_SECONDS"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    source: env
+    default_value: "30"
+    must_appear_in_target: true

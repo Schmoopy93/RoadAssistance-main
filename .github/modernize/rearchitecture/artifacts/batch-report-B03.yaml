@@ -1,0 +1,99 @@
+batch_id: B03
+completed_tasks: [T005]
+blocked_tasks: []
+files_changed:
+  T005:
+    - file: prisma/schema.prisma
+      change_type: created
+      description: Added Prisma 7 models for identity, providers, requests, quotes, offers, assignments, locations, payments, ratings, documents and audit events.
+    - file: prisma/migrations/20261214000000_init_core_schema/migration.sql
+      change_type: created
+      description: Added initial PostgreSQL migration with 13 tables, 19 foreign keys, integrity checks and an append-only audit trigger.
+    - file: prisma/migrations/migration_lock.toml
+      change_type: created
+      description: Pinned PostgreSQL as the Prisma migration provider.
+    - file: prisma.config.ts
+      change_type: created
+      description: Configured schema, migration path and DATABASE_URL for Prisma 7.
+    - file: .env.example
+      change_type: created
+      description: Documented the local DATABASE_URL placeholder without adding credentials.
+    - file: package.json
+      change_type: modified
+      description: Added Prisma database scripts and fixed Prisma CLI dependency advisories with an Effect override.
+    - file: apps/api/package.json
+      change_type: modified
+      description: Added Prisma Client 7.
+    - file: package-lock.json
+      change_type: modified
+      description: Locked Prisma and transitive dependency versions.
+    - file: .github/workflows/ci.yml
+      change_type: modified
+      description: Added client generation and Prisma schema validation to CI.
+    - file: .gitignore
+      change_type: modified
+      description: Excluded generated Prisma client code.
+    - file: .github/modernize/rearchitecture/artifacts/data-model.md
+      change_type: modified
+      description: Documented persistence constraints and privacy boundaries.
+    - file: .github/modernize/rearchitecture/artifacts/project-structure.md
+      change_type: modified
+      description: Documented the Prisma schema and migration directory.
+    - file: .github/modernize/rearchitecture/artifacts/tech-stack.md
+      change_type: modified
+      description: Documented database migration commands and configuration.
+    - file: .github/modernize/rearchitecture/artifacts/cve-fix-summary.md
+      change_type: modified
+      description: Recorded Prisma dependency remediation and remaining Expo/React Native CVEs.
+upstream_artifacts_consumed:
+  T005:
+    - artifact: .github/modernize/rearchitecture/artifacts/plan.md#T005
+      used_for: Schema and first migration scope.
+    - artifact: .github/modernize/rearchitecture/artifacts/data-model.md
+      used_for: Entities, relationships, and persistence constraints.
+    - artifact: .github/modernize/rearchitecture/artifacts/constitution.md
+      used_for: Financial idempotency, privacy and append-only audit requirements.
+    - artifact: .github/modernize/rearchitecture/artifacts/tech-stack.md
+      used_for: Prisma and PostgreSQL stack decision.
+test_results:
+  T005:
+    command: "npm test; npm run build; npm run db:generate; npm run db:validate"
+    passed: 7
+    failed: 0
+    skipped: 0
+    failures: []
+    notes: "Prisma migrate diff generated 13 tables and 19 foreign keys. The SQL migration was not applied because PostgreSQL and the Docker daemon were unavailable."
+traceability:
+  - requirement: REQ-014
+    plan_item: "1.2"
+    task: T005
+    files: [prisma/schema.prisma, prisma/migrations/20261214000000_init_core_schema/migration.sql]
+    status: partial
+  - requirement: REQ-019
+    plan_item: "1.2"
+    task: T005
+    files: [prisma/schema.prisma, prisma/migrations/20261214000000_init_core_schema/migration.sql]
+    status: partial
+  - requirement: REQ-021
+    plan_item: "1.2"
+    task: T005
+    files: [prisma/migrations/20261214000000_init_core_schema/migration.sql]
+    status: partial
+protocol_violation: false
+errors: []
+warnings:
+  - severity: HIGH
+    message: "T005 defines persistence but does not connect API routes to PostgreSQL; in-memory Maps remain until T006."
+  - severity: HIGH
+    message: "The full dependency graph still reports 3 high and 19 moderate advisories in the Expo/React Native toolchain; see cve-fix-summary.md."
+  - severity: MEDIUM
+    message: "The initial migration has not been applied against a live PostgreSQL instance; Docker Desktop is not running."
+  - severity: MEDIUM
+    message: "Local npm ci failed with EPERM while unlinking a locked esbuild.exe. npm install restored dependencies and the tests/build passed; a clean CI install is not confirmed locally."
+endpoint_probes: []
+validation:
+  passed: true
+  schema_valid: true
+  build_passed: true
+  tests_passed: true
+  migration_applied: false

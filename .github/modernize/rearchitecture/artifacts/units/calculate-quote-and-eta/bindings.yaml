@@ -1,0 +1,19 @@
+unit: calculate-quote-and-eta
+bindings:
+  - type: route-declaration
+    name: "POST /api/v1/quotes"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    target: "PricingController.quote"
+    must_appear_in_target: true
+    notes: "Quote must be shown before customer confirmation."
+runtime_config:
+  - key: "P2P_PRICE_MIN_RSD"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    source: env
+    default_value: "1500"
+    must_appear_in_target: true
+  - key: "PRO_PRICE_MIN_RSD"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    source: env
+    default_value: "3500"
+    must_appear_in_target: true

@@ -1,0 +1,93 @@
+metadata:
+  generated: "2026-12-14"
+  source_plan: ".github/modernize/rearchitecture/artifacts/plan.md"
+  target_tasks: ".github/modernize/rearchitecture/artifacts/plan.md#executable-task-breakdown"
+summary:
+  total_plan_items: 25
+  covered_plan_items: 25
+  missing_plan_items: 0
+  coverage_percentage: 100.0
+  total_tasks_generated: 37
+  orphan_tasks: 0
+phases:
+  - phase_id: Phase-0
+    phase_name: Commercial decisions and pilot definition
+    items:
+      - {item_id: "0.1", description: Pilot operating rules, tasks: [{task_id: T001, description: Record pilot rules}]}
+      - {item_id: "0.2", description: Payment and settlement decision, tasks: [{task_id: T002, description: Prepare provider/settlement matrix and approval gate}]}
+  - phase_id: Phase-1
+    phase_name: Secure durable foundation
+    items:
+      - {item_id: "1.1", description: Production config and API boundaries, tasks: [{task_id: T003, description: Modularize API}, {task_id: T004, description: Runtime config and CI controls}]}
+      - {item_id: "1.2", description: PostgreSQL persistence, tasks: [{task_id: T005, description: Schema and migrations}, {task_id: T006, description: Transactional repositories}]}
+      - {item_id: "1.3", description: Identity and authorization, tasks: [{task_id: T007, description: Identity adapter}, {task_id: T008, description: Role and resource access checks}]}
+      - {item_id: "1.4", description: Security and audit, tasks: [{task_id: T009, description: Abuse/security controls}, {task_id: T010, description: Redacted logs and audit events}]}
+  - phase_id: Phase-2
+    phase_name: Customer request and quote
+    items:
+      - {item_id: "2.1", description: Governed tariffs, tasks: [{task_id: T011, description: Typed tariff catalog}, {task_id: T012, description: Immutable quote snapshot}]}
+      - {item_id: "2.2", description: Customer location UX, tasks: [{task_id: T013, description: Mobile location fallback}, {task_id: T014, description: Web location fallback}]}
+      - {item_id: "2.3", description: Request lifecycle, tasks: [{task_id: T015, description: Durable transitions and cancellation}]}
+      - {item_id: "2.4", description: Customer journey verification, tasks: [{task_id: T016, description: API/database tests}, {task_id: T017, description: Client journey tests}]}
+  - phase_id: Phase-3
+    phase_name: Commercial payment authorization
+    items:
+      - {item_id: "3.1", description: Payment authorization adapter, tasks: [{task_id: T018, description: PSP tokenization/auth/void sandbox adapter}]}
+      - {item_id: "3.2", description: Financial reconciliation and cancellation, tasks: [{task_id: T019, description: Signed callbacks and idempotent reconciliation}]}
+      - {item_id: "3.3", description: Verify authorization-before-dispatch, tasks: [{task_id: T020, description: Sandbox failure and no-dispatch tests}]}
+  - phase_id: Phase-4
+    phase_name: Provider onboarding and dispatch
+    items:
+      - {item_id: "4.1", description: Provider verification, tasks: [{task_id: T021, description: Provider onboarding backend}, {task_id: T022, description: Operator review UI}]}
+      - {item_id: "4.2", description: Provider work interface, tasks: [{task_id: T023, description: Availability and offer UI}]}
+      - {item_id: "4.3", description: Matching and assignment, tasks: [{task_id: T024, description: Geospatial search}, {task_id: T025, description: Atomic authorization-gated assignment}]}
+      - {item_id: "4.4", description: Dispatch recovery, tasks: [{task_id: T026, description: Concurrency and recovery tests}]}
+  - phase_id: Phase-5
+    phase_name: Live arrival and completion
+    items:
+      - {item_id: "5.1", description: Secure location and ETA, tasks: [{task_id: T027, description: Socket authentication and resource access}, {task_id: T028, description: Location validation and throttling}]}
+      - {item_id: "5.2", description: Map and arrival states, tasks: [{task_id: T029, description: Map and ETA adapter}]}
+      - {item_id: "5.3", description: Completion and payment capture, tasks: [{task_id: T030, description: Expiring protected PIN}, {task_id: T031, description: Atomic completion and capture}]}
+  - phase_id: Phase-6
+    phase_name: Operator, support and trust
+    items:
+      - {item_id: "6.1", description: Operator console, tasks: [{task_id: T032, description: Protected operator screens}, {task_id: T033, description: Audited privileged actions}]}
+      - {item_id: "6.2", description: Ratings and communications, tasks: [{task_id: T034, description: Ratings, reporting and support}]}
+  - phase_id: Phase-7
+    phase_name: Production readiness
+    items:
+      - {item_id: "7.1", description: Deployment, secrets and database operations, tasks: [{task_id: T035, description: Environments and backup/restore}]}
+      - {item_id: "7.2", description: Observability, reliability and security validation, tasks: [{task_id: T036, description: Alerts, tests and runbooks}]}
+      - {item_id: "7.3", description: Privacy and commercial launch approval, tasks: [{task_id: T037, description: Launch checklist and approval}]}
+missing_plan_items: []
+orphan_tasks: []
+upstream_trace:
+  - {plan_item: "0.1", source_requirements: [REQ-002, REQ-003, REQ-004, REQ-005, REQ-017, REQ-022], tasks: [T001], full_trace: "REQs → 0.1 → T001"}
+  - {plan_item: "0.2", source_requirements: [REQ-016, REQ-017], tasks: [T002], full_trace: "REQ-016,REQ-017 → 0.2 → T002"}
+  - {plan_item: "1.1", source_requirements: [REQ-012, REQ-020, REQ-023, REQ-024], tasks: [T003,T004], full_trace: "REQs → 1.1 → T003,T004"}
+  - {plan_item: "1.2", source_requirements: [REQ-014, REQ-019, REQ-021], tasks: [T005,T006], full_trace: "REQs → 1.2 → T005,T006"}
+  - {plan_item: "1.3", source_requirements: [REQ-013, REQ-023], tasks: [T007,T008], full_trace: "REQs → 1.3 → T007,T008"}
+  - {plan_item: "1.4", source_requirements: [REQ-019, REQ-020, REQ-022, REQ-023], tasks: [T009,T010], full_trace: "REQs → 1.4 → T009,T010"}
+  - {plan_item: "2.1", source_requirements: [REQ-002, REQ-003, REQ-004], tasks: [T011,T012], full_trace: "REQs → 2.1 → T011,T012"}
+  - {plan_item: "2.2", source_requirements: [REQ-001, REQ-013, REQ-022], tasks: [T013,T014], full_trace: "REQs → 2.2 → T013,T014"}
+  - {plan_item: "2.3", source_requirements: [REQ-001, REQ-002, REQ-014, REQ-017], tasks: [T015], full_trace: "REQs → 2.3 → T015"}
+  - {plan_item: "2.4", source_requirements: [REQ-001, REQ-002, REQ-012], tasks: [T016,T017], full_trace: "REQs → 2.4 → T016,T017"}
+  - {plan_item: "3.1", source_requirements: [REQ-008, REQ-016, REQ-023], tasks: [T018], full_trace: "REQs → 3.1 → T018"}
+  - {plan_item: "3.2", source_requirements: [REQ-016, REQ-017, REQ-019, REQ-020], tasks: [T019], full_trace: "REQs → 3.2 → T019"}
+  - {plan_item: "3.3", source_requirements: [REQ-008, REQ-016, REQ-017], tasks: [T020], full_trace: "REQs → 3.3 → T020"}
+  - {plan_item: "4.1", source_requirements: [REQ-010, REQ-015, REQ-018, REQ-019], tasks: [T021,T022], full_trace: "REQs → 4.1 → T021,T022"}
+  - {plan_item: "4.2", source_requirements: [REQ-005, REQ-006, REQ-012, REQ-015], tasks: [T023], full_trace: "REQs → 4.2 → T023"}
+  - {plan_item: "4.3", source_requirements: [REQ-005, REQ-006, REQ-008, REQ-014, REQ-020], tasks: [T024,T025], full_trace: "REQs → 4.3 → T024,T025"}
+  - {plan_item: "4.4", source_requirements: [REQ-005, REQ-006, REQ-018, REQ-020], tasks: [T026], full_trace: "REQs → 4.4 → T026"}
+  - {plan_item: "5.1", source_requirements: [REQ-007, REQ-013, REQ-022, REQ-023], tasks: [T027,T028], full_trace: "REQs → 5.1 → T027,T028"}
+  - {plan_item: "5.2", source_requirements: [REQ-007, REQ-012, REQ-020, REQ-022], tasks: [T029], full_trace: "REQs → 5.2 → T029"}
+  - {plan_item: "5.3", source_requirements: [REQ-009, REQ-014, REQ-016, REQ-019], tasks: [T030,T031], full_trace: "REQs → 5.3 → T030,T031"}
+  - {plan_item: "6.1", source_requirements: [REQ-012, REQ-013, REQ-018, REQ-019, REQ-020], tasks: [T032,T033], full_trace: "REQs → 6.1 → T032,T033"}
+  - {plan_item: "6.2", source_requirements: [REQ-011, REQ-018, REQ-019, REQ-020], tasks: [T034], full_trace: "REQs → 6.2 → T034"}
+  - {plan_item: "7.1", source_requirements: [REQ-014, REQ-020, REQ-021, REQ-024], tasks: [T035], full_trace: "REQs → 7.1 → T035"}
+  - {plan_item: "7.2", source_requirements: [REQ-020, REQ-021, REQ-023, REQ-024], tasks: [T036], full_trace: "REQs → 7.2 → T036"}
+  - {plan_item: "7.3", source_requirements: [REQ-015, REQ-016, REQ-017, REQ-022, REQ-024], tasks: [T037], full_trace: "REQs → 7.3 → T037"}
+validation:
+  passed: true
+  errors: []
+  warnings: ["PSP integration is gated on approval; no provider is assumed to support the chosen Serbian settlement model."]

@@ -1,0 +1,18 @@
+unit: reserve-payment
+bindings:
+  - type: route-declaration
+    name: "POST /api/v1/payments/reservations"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    target: "PaymentController.reserve"
+    must_appear_in_target: true
+runtime_config:
+  - key: "PAYMENT_PROVIDER_SECRET"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    source: env
+    default_value: ""
+    must_appear_in_target: true
+  - key: "PAYMENT_RESERVATION_TIMEOUT_MS"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    source: env
+    default_value: "10000"
+    must_appear_in_target: true

@@ -1,0 +1,34 @@
+user_intent:
+  raw_request: "Analiziraj pptx prezentaciju i postavi arhitekturu aplikacije."
+  inferred_acceptance:
+    - "MVP architecture supports driver request, provider broadcast, acceptance, live tracking, PIN completion, payments, ratings and verification"
+    - "Web and mobile clients share the same API"
+  cleanup_required: false
+strategy: full_rewrite
+runtime_reachable:
+  - apps/mobile
+  - apps/web
+  - apps/admin
+  - packages/shared
+  - services/api
+  - infrastructure
+must_rewrite:
+  - path: apps/mobile
+    reason: "New customer/provider mobile entrypoints required by the MVP"
+  - path: apps/web
+    reason: "New responsive web entrypoint required for web/mobile reach"
+  - path: apps/admin
+    reason: "Required for provider verification and MVP operations"
+  - path: services/api
+    reason: "No implementation exists; API runtime must satisfy all presentation-defined flows"
+  - path: packages/shared
+    reason: "Shared contracts and validation are required across web and mobile clients"
+  - path: infrastructure
+    reason: "Database, Redis, object storage and provider integrations require runnable configuration"
+copy_as_is: []
+legacy_allowed_to_remain: []
+defer_cleanup: []
+full_rewrite_reason: "There is no existing application source in the workspace; the PPTX is the only product specification and a complete new MVP runtime must be created."
+implementation_rule: >
+  Implementation scope is the runtime-reachable MVP listed above.
+  PPTX slides are requirements evidence and are not source-code rewrite targets.

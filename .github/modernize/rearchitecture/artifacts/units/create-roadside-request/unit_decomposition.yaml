@@ -1,0 +1,6 @@
+unit: create-roadside-request
+commit: false
+candidate_splits:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    drivers: [concern_split]
+    rationale: "Request intake can be separated from quote calculation and matching while preserving an atomic request creation workflow."

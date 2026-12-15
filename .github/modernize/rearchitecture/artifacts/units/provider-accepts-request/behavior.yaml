@@ -1,0 +1,23 @@
+unit: provider-accepts-request
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    effect: "Atomically assign the first accepted eligible provider and cancel competing offers."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    condition: "Provider is not verified"
+    behavior: "Reject acceptance."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    trigger: "Request already matched"
+    outcome: "Return 409 conflict."
+    contract: "409"
+    must_preserve: true
+concurrency:
+  model: async
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    scope: "Assignment and provider-offer state transition are atomic."
+    isolation: "serializable or row-level locking"
+    must_preserve: true

@@ -1,0 +1,316 @@
+metadata:
+  generated: "2026-12-14"
+  source_tasks: ".github/modernize/rearchitecture/artifacts/plan.md#executable-task-breakdown"
+  last_updated: "2026-12-14"
+summary:
+  total_tasks: 37
+  completed_tasks: 5
+  in_progress_tasks: 1
+  pending_tasks: 31
+  completion_percentage: 13.5
+tasks:
+  - task_id: T003
+    description: Split the API entrypoint into route, domain-state and integration modules while preserving routes.
+    status: completed
+    implementation:
+      files_changed:
+        - file: apps/api/src/index.ts
+          changes:
+            - change_type: modified
+              description: Reduced entry point to app exports and server startup.
+        - file: apps/api/src/app.ts
+          changes:
+            - change_type: added
+              description: Centralized Express, HTTP and Socket.IO composition.
+        - file: apps/api/src/infrastructure/demo-store.ts
+          changes:
+            - change_type: added
+              description: Isolated temporary in-memory state and demo provider fixtures.
+        - file: apps/api/src/modules/schemas.ts
+          changes:
+            - change_type: added
+              description: Centralized request validation schemas.
+        - file: apps/api/src/modules/quotes/quotes.routes.ts
+          changes:
+            - change_type: added
+              description: Extracted quote route.
+        - file: apps/api/src/modules/requests/requests.routes.ts
+          changes:
+            - change_type: added
+              description: Extracted request creation, read, acceptance and completion routes.
+        - file: apps/api/src/modules/payments/payments.routes.ts
+          changes:
+            - change_type: added
+              description: Extracted payment reservation route.
+        - file: apps/api/src/modules/providers/providers.routes.ts
+          changes:
+            - change_type: added
+              description: Extracted provider verification route.
+        - file: apps/api/src/modules/tracking/tracking.gateway.ts
+          changes:
+            - change_type: added
+              description: Extracted Socket.IO tracking event handlers.
+        - file: .github/modernize/rearchitecture/artifacts/project-structure.md
+          changes:
+            - change_type: modified
+              description: Aligned documented repository layout with the current workspaces.
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test -w @pomoc-na-putu/api"
+        passed: 3
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "npm run build -w @pomoc-na-putu/api passed. Runtime probes passed for all eight existing REST routes."
+    upstream_trace:
+      plan_item: "1.1"
+      requirements: [REQ-012, REQ-020, REQ-023, REQ-024]
+      full_trace: "REQ-012/020/023/024 → Phase-1.1 → T003 → modular API files"
+  - task_id: T004
+    description: Add validated runtime configuration, restricted CORS/security headers, readiness and CI workflow.
+    status: completed
+    implementation:
+      files_changed:
+        - file: apps/api/src/config/env.ts
+          changes:
+            - change_type: added
+              description: Validated runtime settings and production CORS allowlist requirements.
+        - file: apps/api/src/app.ts
+          changes:
+            - change_type: modified
+              description: Added Helmet, bounded JSON parsing, CORS allowlist and readiness endpoint.
+        - file: apps/api/src/index.ts
+          changes:
+            - change_type: modified
+              description: Uses validated port configuration.
+        - file: apps/api/test/config.test.ts
+          changes:
+            - change_type: added
+              description: Tests production CORS configuration and invalid ports.
+        - file: apps/api/test/api.test.ts
+          changes:
+            - change_type: modified
+              description: Tests readiness, security headers and allowed/denied CORS origins.
+        - file: apps/api/package.json
+          changes:
+            - change_type: modified
+              description: Added Helmet dependency.
+        - file: package-lock.json
+          changes:
+            - change_type: modified
+              description: Locked Helmet dependency.
+        - file: .nvmrc
+          changes:
+            - change_type: added
+              description: Pinned CI/runtime major to Node.js 24.
+        - file: .github/workflows/ci.yml
+          changes:
+            - change_type: added
+              description: Added install, test and build CI workflow.
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 7
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "npm run build passed for all workspaces. Runtime probe returned readiness status and verified security headers and CORS allowlist behavior."
+    upstream_trace:
+      plan_item: "1.1"
+      requirements: [REQ-012, REQ-020, REQ-023, REQ-024]
+      full_trace: "REQ-012/020/023/024 → Phase-1.1 → T004 → validated configuration and CI"
+  - task_id: T005
+    description: Define PostgreSQL Prisma models and the initial migration.
+    status: completed
+    implementation:
+      files_changed:
+        - file: prisma/schema.prisma
+          changes:
+            - change_type: added
+              description: Defined core commercial entities, relations, indexes and lifecycle enums.
+        - file: prisma/migrations/20261214000000_init_core_schema/migration.sql
+          changes:
+            - change_type: added
+              description: Created 13 tables, 19 foreign keys, integrity checks and append-only audit enforcement.
+        - file: prisma.config.ts
+          changes:
+            - change_type: added
+              description: Configured Prisma 7 schema, migration path and DATABASE_URL.
+        - file: package.json
+          changes:
+            - change_type: modified
+              description: Added Prisma database scripts, Prisma CLI and compatible Effect override.
+        - file: apps/api/package.json
+          changes:
+            - change_type: modified
+              description: Added Prisma Client.
+        - file: .github/workflows/ci.yml
+          changes:
+            - change_type: modified
+              description: Generated Prisma Client and validated the schema in CI.
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 7
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Prisma 7.10.1 client generation and schema validation passed. Migration diff produced 13 tables and 19 foreign keys. Applying the migration was not possible because no PostgreSQL server or running Docker daemon was available."
+    upstream_trace:
+      plan_item: "1.2"
+      requirements: [REQ-014, REQ-019, REQ-021]
+      full_trace: "REQ-014/019/021 → Phase-1.2 → T005 → PostgreSQL schema and initial migration"
+  - task_id: T011
+    description: Add typed pricing catalog and reject unsupported categories and provider tiers.
+    status: completed
+    implementation:
+      files_changed:
+        - file: packages/shared/src/pricing.ts
+          changes:
+            - change_type: modified
+              description: Added explicit unsupported-category and provider-tier errors.
+        - file: apps/api/src/modules/quotes/quotes.routes.ts
+          changes:
+            - change_type: modified
+              description: Returns 422 for unsupported intervention categories.
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 13
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Tier, zone and night-price rules are covered by domain tests."
+    upstream_trace:
+      plan_item: "2.1"
+      requirements: [REQ-002, REQ-003, REQ-004]
+      full_trace: "REQ-002/003/004 → Phase-2.1 → T011 → typed pricing rules"
+  - task_id: T015
+    description: Implement durable request transitions and cancellation rules.
+    status: completed
+    implementation:
+      files_changed:
+        - file: apps/api/src/domain/request-state-machine.ts
+          changes:
+            - change_type: modified
+              description: Implemented CREATED, MATCHING, ASSIGNED, EN_ROUTE, ON_SITE, COMPLETED and CANCELLED transitions.
+        - file: apps/api/src/modules/requests/requests.routes.ts
+          changes:
+            - change_type: modified
+              description: Wired lifecycle transitions to wallet operations and rejected invalid transitions.
+        - file: prisma/schema.prisma
+          changes:
+            - change_type: modified
+              description: Aligned persisted request status enum with the domain lifecycle.
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 13
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "Invalid transitions and cancellation/refund/penalty outcomes are covered."
+    upstream_trace:
+      plan_item: "2.3"
+      requirements: [REQ-001, REQ-002, REQ-014, REQ-017]
+      full_trace: "REQ-001/002/014/017 → Phase-2.3 → T015 → request lifecycle"
+  - task_id: T006
+    description: Add transactional wallet persistence and immutable ledger.
+    status: in_progress
+    implementation:
+      files_changed:
+        - file: apps/api/src/domain/wallet.service.ts
+          changes:
+            - change_type: modified
+              description: Added transactional TOPUP, WELCOME_BONUS, RESERVE, CAPTURE, REFUND and PENALTY operations.
+        - file: prisma/schema.prisma
+          changes:
+            - change_type: modified
+              description: Added provider wallet balances and immutable ledger snapshots.
+        - file: prisma/migrations/20261215000000_wallet_subscription_state/migration.sql
+          changes:
+            - change_type: modified
+              description: Added constraints, request relation and immutable ledger trigger.
+        - file: apps/api/src/modules/wallet/wallet.routes.ts
+          changes:
+            - change_type: modified
+              description: Added ledger read endpoint.
+    verification:
+      build_passed: true
+      test_results:
+        command: "npm test"
+        passed: 13
+        failed: 0
+        skipped: 0
+        failures: []
+      notes: "In-memory and Prisma repositories share the same transactional contract. PostgreSQL migration application remains unverified locally."
+    upstream_trace:
+      plan_item: "1.2"
+      requirements: [REQ-014, REQ-019]
+      full_trace: "REQ-014/019 → Phase-1.2 → T006 → transactional wallet ledger"
+pending_tasks:
+  - {task_id: T001, description: Confirm pilot operating rules, blocked_by: [], priority: P1}
+  - {task_id: T002, description: Select payment and settlement model, blocked_by: [], priority: P1}
+  - {task_id: T007, description: Implement identity and OTP adapter, blocked_by: [T003], priority: P1}
+  - {task_id: T008, description: Enforce role and resource authorization, blocked_by: [T007], priority: P1}
+  - {task_id: T009, description: Add abuse controls and security defaults, blocked_by: [T004], priority: P1}
+  - {task_id: T010, description: Add redacted logs and audit events, blocked_by: [T005], priority: P1}
+  - {task_id: T012, description: Persist quote snapshot, blocked_by: [T005,T011], priority: P1}
+  - {task_id: T013, description: Add mobile location fallback, blocked_by: [], priority: P1}
+  - {task_id: T014, description: Add web location fallback, blocked_by: [], priority: P1}
+  - {task_id: T016, description: Add API/database tests, blocked_by: [T015], priority: P1}
+  - {task_id: T017, description: Add client journey tests, blocked_by: [T013,T014,T015], priority: P1}
+  - {task_id: T018, description: Implement approved PSP sandbox adapter, blocked_by: [T002,T005], priority: P1}
+  - {task_id: T019, description: Add payment callbacks and reconciliation, blocked_by: [T018,T010], priority: P1}
+  - {task_id: T020, description: Verify payment authorization before dispatch, blocked_by: [T019], priority: P1}
+  - {task_id: T021, description: Implement provider onboarding backend, blocked_by: [T005,T007], priority: P1}
+  - {task_id: T022, description: Add operator provider review UI, blocked_by: [T021], priority: P1}
+  - {task_id: T023, description: Implement provider offer client, blocked_by: [T021,T008], priority: P1}
+  - {task_id: T024, description: Implement geospatial provider search, blocked_by: [T005,T021], priority: P1}
+  - {task_id: T025, description: Implement authorization-gated atomic assignment, blocked_by: [T020,T024], priority: P1}
+  - {task_id: T026, description: Add dispatch concurrency and recovery tests, blocked_by: [T025], priority: P1}
+  - {task_id: T027, description: Authenticate tracking sockets, blocked_by: [T008], priority: P1}
+  - {task_id: T028, description: Validate and throttle location updates, blocked_by: [T027], priority: P1}
+  - {task_id: T029, description: Add map and ETA provider adapter, blocked_by: [T001], priority: P2}
+  - {task_id: T030, description: Generate protected expiring completion PIN, blocked_by: [T005], priority: P1}
+  - {task_id: T031, description: Implement atomic completion and payment capture, blocked_by: [T018,T030], priority: P1}
+  - {task_id: T032, description: Create protected operator console, blocked_by: [T007], priority: P1}
+  - {task_id: T033, description: Audit operator and refund actions, blocked_by: [T010,T032], priority: P1}
+  - {task_id: T034, description: Implement ratings and support flows, blocked_by: [T005,T032], priority: P2}
+  - {task_id: T035, description: Provision staging, production, backup and restore, blocked_by: [T005], priority: P1}
+  - {task_id: T036, description: Add production alerts, security/load evidence and runbooks, blocked_by: [T035], priority: P1}
+  - {task_id: T037, description: Complete commercial/legal launch approval, blocked_by: [T001,T002,T036], priority: P1}
+untracked_changes: []
+traceability_chain:
+  - chain_id: TRACE-API-MODULES
+    requirement: REQ-012
+    plan_phase: Phase-1
+    plan_item: "1.1"
+    tasks: [T003,T004]
+    files:
+      - apps/api/src/app.ts
+      - apps/api/src/index.ts
+      - apps/api/src/infrastructure/demo-store.ts
+      - apps/api/src/modules/
+    status: partial
+  - chain_id: TRACE-PERSISTENCE-SCHEMA
+    requirement: REQ-014
+    plan_phase: Phase-1
+    plan_item: "1.2"
+    tasks: [T005]
+    files:
+      - prisma/schema.prisma
+      - prisma/migrations/20261214000000_init_core_schema/migration.sql
+    status: partial
+validation:
+  passed: true
+  errors: []
+  warnings:
+    - "This component is structural only; the API still uses demo in-memory state, wildcard CORS and unauthenticated operations."
+    - "No payment, identity or privacy decision was assumed in this batch."
+  blocking_issues: []

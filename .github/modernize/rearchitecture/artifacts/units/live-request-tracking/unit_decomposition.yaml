@@ -1,0 +1,6 @@
+unit: live-request-tracking
+commit: false
+candidate_splits:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    drivers: [execution_model_split, nfr_split]
+    rationale: "Ingestion of provider positions and fanout to customer subscriptions have distinct throughput and retry characteristics."

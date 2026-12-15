@@ -1,0 +1,80 @@
+modules:
+  - name: location-context
+    kind: store
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    used_by_units:
+      - create-roadside-request
+      - calculate-quote-and-eta
+      - broadcast-nearby-providers
+      - live-request-tracking
+    fields:
+      - name: coordinates
+        type: "{latitude: number, longitude: number}"
+      - name: accuracy
+        type: "number"
+      - name: heading
+        type: "number"
+      - name: updatedAt
+        type: "ISO-8601 string"
+      - name: radius
+        type: "number"
+    god_class: false
+    split_candidate: false
+    migration_strategy: extract
+    notes: "Centralize GPS validation and coordinate formatting."
+
+  - name: pricing-policy
+    kind: dto
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:4"
+    used_by_units:
+      - create-roadside-request
+      - calculate-quote-and-eta
+      - reserve-payment
+      - complete-and-rate
+    fields:
+      - name: fixedPrice
+        type: "number"
+      - name: category
+        type: "string"
+      - name: currency
+        type: "RSD"
+    god_class: false
+    split_candidate: false
+    migration_strategy: extract
+    notes: "P2P prices are 1500-2500 RSD and professional services are 3500-9000+ RSD."
+
+  - name: identity-context
+    kind: store
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    used_by_units:
+      - provider-accepts-request
+      - reserve-payment
+      - complete-and-rate
+      - verify-provider-profile
+    fields:
+      - name: customerId
+        type: "UUID"
+      - name: providerId
+        type: "UUID"
+      - name: verificationStatus
+        type: "pending|verified|rejected"
+    god_class: false
+    split_candidate: false
+    migration_strategy: extract
+    notes: "All provider assignment and payment operations require a verified identity context."
+
+  - name: notification-contract
+    kind: utility
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    used_by_units:
+      - broadcast-nearby-providers
+      - live-request-tracking
+    fields:
+      - name: push
+        type: "PushNotificationProvider"
+      - name: websocket
+        type: "WebSocketProvider"
+    god_class: false
+    split_candidate: false
+    migration_strategy: wrap
+    notes: "Wrap push and WebSocket delivery behind one notification interface."

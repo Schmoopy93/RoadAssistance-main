@@ -1,0 +1,321 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { app } from "../src/index.js";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+let server: Server;
+let baseUrl: string;
+
+test.before(async () => {
+  process.env.NODE_ENV = "test";
+  server = app.listen(0);
+  await new Promise<void>((resolve) => server.once("listening", resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+test.after(() => {
+  server.close();
+});
+
+test("health, quote and roadside request flow", async () => {
+  const health = await fetch(`${baseUrl}/api/health`);
+  assert.equal(health.status, 200);
+  assert.equal(health.headers.get("x-content-type-options"), "nosniff");
+
+  const ready = await fetch(`${baseUrl}/api/health/ready`);
+  assert.equal(ready.status, 200);
+  assert.equal((await ready.json()).status, "ready");
+
+  const allowedOrigin = await fetch(`${baseUrl}/api/health`, {
+    headers: { origin: "http://localhost:5173" }
+  });
+  assert.equal(allowedOrigin.headers.get("access-control-allow-origin"), "http://localhost:5173");
+
+  const alternateLocalOrigin = await fetch(`${baseUrl}/api/health`, {
+    headers: { origin: "http://localhost:5174" }
+  });
+  assert.equal(alternateLocalOrigin.headers.get("access-control-allow-origin"), "http://localhost:5174");
+
+  const untrustedOrigin = await fetch(`${baseUrl}/api/health`, {
+    headers: { origin: "https://untrusted.example" }
+  });
+  assert.equal(untrustedOrigin.headers.get("access-control-allow-origin"), null);
+
+  await fetch(`${baseUrl}/api/v1/wallet/topup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      providerId: "user-p1",
+      amountRsd: 1000,
+      idempotencyKey: "api-flow-topup"
+    })
+  });
+
+  const quoteResponse = await fetch(`${baseUrl}/api/v1/quotes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ category: "flat tire", location: { latitude: 44.8176, longitude: 20.4633 } })
+  });
+  assert.equal(quoteResponse.status, 200);
+  const quote = await quoteResponse.json();
+  assert.equal(quote.amount, 1800);
+
+  const requestResponse = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ category: "flat tire", location: { latitude: 44.8176, longitude: 20.4633 } })
+  });
+  assert.equal(requestResponse.status, 201);
+  const request = await requestResponse.json();
+  assert.equal(request.status, "MATCHING");
+
+  const acceptResponse = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ providerId: "provider-1" })
+  });
+  assert.equal(acceptResponse.status, 200);
+
+  const cancelResponse = await fetch(`${baseUrl}/api/v1/requests/${request.id}/cancel`, {
+    method: "POST"
+  });
+  assert.equal(cancelResponse.status, 200);
+});
+
+test("unverified provider is rejected", async () => {
+  const created = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ category: "battery", location: { latitude: 44.8176, longitude: 20.4633 } })
+  });
+  const request = await created.json();
+  const accepted = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ providerId: "provider-3" })
+  });
+  assert.equal(accepted.status, 403);
+});
+
+test("professional-only interventions are quoted and assigned to professional providers", async () => {
+  const quoteResponse = await fetch(`${baseUrl}/api/v1/quotes`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      category: "ELECTRICAL",
+      location: { latitude: 44.8176, longitude: 20.4633 }
+    })
+  });
+  assert.equal(quoteResponse.status, 200);
+  const quote = await quoteResponse.json();
+  assert.equal(quote.breakdown.code, "ELECTRICAL");
+  assert.equal(quote.allowedTiers[0], "PRO_PARTNER");
+  assert.equal(quote.etaMinutes, 35);
+
+  const created = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      category: "ELECTRICAL",
+      location: { latitude: 44.8176, longitude: 20.4633 }
+    })
+  });
+  const request = await created.json();
+
+  const rejected = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ providerId: "provider-1" })
+  });
+  assert.equal(rejected.status, 403);
+
+  const accepted = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ providerId: "provider-2" })
+  });
+  assert.equal(accepted.status, 200);
+
+  const cancelProfessional = await fetch(`${baseUrl}/api/v1/requests/${request.id}/cancel`, {
+    method: "POST"
+  });
+  assert.equal(cancelProfessional.status, 200);
+});
+
+test("provider fleet status and category gates", async () => {
+  const offline = await fetch(`${baseUrl}/api/v1/providers/provider-1/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "OFFLINE" })
+  });
+  assert.equal(offline.status, 200);
+  assert.equal((await offline.json()).workStatus, "OFFLINE");
+
+  const created = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      category: "flat tire",
+      location: { latitude: 44.8176, longitude: 20.4633 }
+    })
+  });
+  const request = await created.json();
+
+  const rejectedOffline = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ providerId: "provider-1" })
+  });
+  assert.equal(rejectedOffline.status, 403);
+
+  const online = await fetch(`${baseUrl}/api/v1/providers/provider-1/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "ONLINE_AVAILABLE" })
+  });
+  assert.equal(online.status, 200);
+
+  const limited = await fetch(`${baseUrl}/api/v1/providers/provider-1/categories`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ categories: ["JUMP_START"] })
+  });
+  assert.equal(limited.status, 200);
+
+  const rejectedCategory = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ providerId: "provider-1" })
+  });
+  assert.equal(rejectedCategory.status, 403);
+
+  const restoreCategories = await fetch(`${baseUrl}/api/v1/providers/provider-1/categories`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ categories: [] })
+  });
+  assert.equal(restoreCategories.status, 200);
+
+  const unverifiedOnline = await fetch(`${baseUrl}/api/v1/providers/provider-3/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "ONLINE_AVAILABLE" })
+  });
+  assert.equal(unverifiedOnline.status, 403);
+});
+
+test("payment reservation and PIN completion", async () => {
+  await fetch(`${baseUrl}/api/v1/wallet/topup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      providerId: "user-p1",
+      amountRsd: 1000,
+      idempotencyKey: "payment-flow-topup"
+    })
+  });
+  const created = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ category: "flat tire", location: { latitude: 44.8176, longitude: 20.4633 } })
+  });
+  const request = await created.json();
+  const accepted = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ providerId: "provider-1" })
+  });
+  assert.equal(accepted.status, 200);
+  const acceptedBody = await accepted.json();
+  assert.ok(acceptedBody.completionPin);
+
+  const reservation = await fetch(`${baseUrl}/api/v1/payments/reservations`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ requestId: request.id, amount: 1800, currency: "RSD" })
+  });
+  assert.equal(reservation.status, 201);
+  const invalidPin = await fetch(`${baseUrl}/api/v1/requests/${request.id}/complete`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pin: "9999" })
+  });
+  assert.equal(invalidPin.status, 400);
+  await fetch(`${baseUrl}/api/v1/requests/${request.id}/en-route`, {
+    method: "POST"
+  });
+  await fetch(`${baseUrl}/api/v1/requests/${request.id}/on-site`, {
+    method: "POST"
+  });
+  const completed = await fetch(`${baseUrl}/api/v1/requests/${request.id}/complete`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ pin: acceptedBody.completionPin, rating: 5 })
+  });
+  assert.equal(completed.status, 200);
+});
+
+test("auth OTP, vehicle profile and banned cash request guard", async () => {
+  const sendResponse = await fetch(`${baseUrl}/api/v1/auth/otp/send`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ phone: "0612223333" })
+  });
+  assert.equal(sendResponse.status, 200);
+  const send = await sendResponse.json();
+  assert.equal(send.phone, "+381612223333");
+  assert.ok(send.debugCode);
+
+  const verifyResponse = await fetch(`${baseUrl}/api/v1/auth/otp/verify`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ phone: "0612223333", code: send.debugCode })
+  });
+  assert.equal(verifyResponse.status, 200);
+  const verified = await verifyResponse.json();
+  assert.equal(verified.user.status, "ACTIVE");
+
+  const vehicleResponse = await fetch(`${baseUrl}/api/v1/users/${verified.user.id}/vehicle`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      make: "Skoda",
+      model: "Octavia",
+      fuelType: "PETROL",
+      licensePlateOptional: "NS-456-CD"
+    })
+  });
+  assert.equal(vehicleResponse.status, 200);
+  const vehicle = await vehicleResponse.json();
+  assert.equal(vehicle.make, "Skoda");
+
+  const allowedRequest = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      category: "flat tire",
+      customerId: verified.user.id,
+      location: { latitude: 44.8176, longitude: 20.4633 }
+    })
+  });
+  assert.equal(allowedRequest.status, 201);
+
+  const banResponse = await fetch(`${baseUrl}/api/v1/users/${verified.user.id}/status`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ status: "BANNED_CASH" })
+  });
+  assert.equal(banResponse.status, 200);
+
+  const blockedRequest = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      category: "flat tire",
+      customerId: verified.user.id,
+      location: { latitude: 44.8176, longitude: 20.4633 }
+    })
+  });
+  assert.equal(blockedRequest.status, 403);
+});

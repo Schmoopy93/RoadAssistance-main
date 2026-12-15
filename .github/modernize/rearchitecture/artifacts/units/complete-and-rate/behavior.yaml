@@ -1,0 +1,27 @@
+unit: complete-and-rate
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    effect: "Validate completion PIN, capture payment and store optional mutual rating."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    condition: "PIN is invalid"
+    behavior: "Reject completion and leave payment reserved."
+    must_preserve: true
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    condition: "Rating is omitted"
+    behavior: "Complete service without requiring a rating."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    trigger: "Request already completed"
+    outcome: "Return 409 conflict."
+    contract: "409"
+    must_preserve: true
+concurrency:
+  model: async
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    scope: "PIN validation and request completion state transition are atomic; payment capture is reconciled after completion."
+    isolation: "serializable"
+    must_preserve: true

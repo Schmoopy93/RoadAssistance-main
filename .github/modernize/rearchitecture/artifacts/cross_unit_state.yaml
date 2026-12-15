@@ -1,0 +1,45 @@
+flows:
+  - name: authenticated-user-context
+    medium: jwt-claim
+    key: "sub, role"
+    writer:
+      unit: global
+      source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    reader:
+      unit: provider-accepts-request
+      source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:7"
+    pairing: external-writer
+    must_preserve: true
+    must_confirm: runtime
+    verification_hint: "Verify JWT role and provider verification status are enforced server-side."
+    notes: "Customer and provider identity is issuer-created; never trust client-submitted identity alone."
+
+  - name: request-location
+    medium: database
+    key: "roadside_requests.location"
+    writer:
+      unit: create-roadside-request
+      source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    reader:
+      unit: broadcast-nearby-providers
+      source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    pairing: matched
+    must_preserve: true
+    must_confirm: null
+    verification_hint: "Confirm both services use the same coordinate precision and radius unit."
+    notes: "Location must remain in the request record after broadcast and acceptance."
+
+  - name: provider-location
+    medium: distributed-cache
+    key: "provider:{id}:location"
+    writer:
+      unit: live-request-tracking
+      source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    reader:
+      unit: live-request-tracking
+      source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    pairing: matched
+    must_preserve: true
+    must_confirm: null
+    verification_hint: "Verify TTL, stale-location handling and authorization on WebSocket subscriptions."
+    notes: "Provider location updates and customer subscriptions share the same tracked request context."

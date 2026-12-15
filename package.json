@@ -1,0 +1,40 @@
+{
+  "name": "pomoc-na-putu",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "dev": "npm run dev:web",
+    "dev:api": "npm run dev -w @pomoc-na-putu/api",
+    "dev:web": "concurrently --kill-others --names api,web \"npm run dev -w @pomoc-na-putu/api\" \"npm run dev -w @pomoc-na-putu/web\"",
+    "dev:mobile": "concurrently --kill-others --names api,mobile \"npm run dev -w @pomoc-na-putu/api\" \"npm run dev -w @pomoc-na-putu/mobile\"",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:migrate:deploy": "prisma migrate deploy",
+    "db:migrate:status": "prisma migrate status"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "concurrently": "^10.1.0",
+    "dotenv": "^18.0.10",
+    "prisma": "^7.10.1",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~6.1.2",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@types/pg": "^8.23.1",
+    "pg": "^8.23.1",
+    "react-dom": "19.1.0",
+    "react-native-web": "^0.21.0"
+  },
+  "overrides": {
+    "effect": "3.22.1"
+  }
+}

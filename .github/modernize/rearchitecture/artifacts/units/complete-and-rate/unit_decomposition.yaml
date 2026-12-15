@@ -1,0 +1,6 @@
+unit: complete-and-rate
+commit: false
+candidate_splits:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    drivers: [concern_split, data_ownership_split]
+    rationale: "Completion state, payment capture and rating persistence can be separated by domain responsibility."

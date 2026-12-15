@@ -1,0 +1,184 @@
+metadata:
+  generated: "2026-12-14"
+  source_spec: ".github/modernize/rearchitecture/artifacts/spec.md"
+  target_plan: ".github/modernize/rearchitecture/artifacts/plan.md"
+summary:
+  total_requirements: 24
+  covered_requirements: 24
+  missing_requirements: 0
+  coverage_percentage: 100.0
+requirements:
+  - req_id: REQ-001
+    req_description: Customer can create roadside request
+    priority: P1
+    plan_mapping:
+      phase: Phase-2
+      phase_name: Customer request and quote
+      items: [{item_id: "2.2", description: Customer identity and location UX}, {item_id: "2.3", description: Durable request lifecycle}, {item_id: "2.4", description: Customer journey verification}]
+  - req_id: REQ-002
+    req_description: Fixed quote before confirmation
+    priority: P1
+    plan_mapping:
+      phase: Phase-0/2
+      phase_name: Commercial decisions and customer request
+      items: [{item_id: "0.1", description: Pilot operating rules}, {item_id: "2.1", description: Governed pricing}, {item_id: "2.3", description: Request lifecycle}]
+  - req_id: REQ-003
+    req_description: P2P tariff range
+    priority: P1
+    plan_mapping:
+      phase: Phase-0/2
+      phase_name: Commercial decisions and pricing
+      items: [{item_id: "0.1", description: Pilot pricing approval}, {item_id: "2.1", description: Governed tariffs}]
+  - req_id: REQ-004
+    req_description: Professional tariff range
+    priority: P1
+    plan_mapping:
+      phase: Phase-0/2
+      phase_name: Commercial decisions and pricing
+      items: [{item_id: "0.1", description: Pilot pricing approval}, {item_id: "2.1", description: Governed tariffs}]
+  - req_id: REQ-005
+    req_description: Broadcast requests to nearby verified providers
+    priority: P1
+    plan_mapping:
+      phase: Phase-4
+      phase_name: Provider onboarding and dispatch
+      items: [{item_id: "4.2", description: Provider work interface}, {item_id: "4.3", description: Reliable matching and assignment}, {item_id: "4.4", description: Dispatch recovery}]
+  - req_id: REQ-006
+    req_description: Atomic first eligible provider assignment
+    priority: P1
+    plan_mapping:
+      phase: Phase-4
+      phase_name: Provider onboarding and dispatch
+      items: [{item_id: "4.3", description: Atomic matching and assignment}, {item_id: "4.4", description: Concurrency verification}]
+  - req_id: REQ-007
+    req_description: Authorized live provider tracking
+    priority: P1
+    plan_mapping:
+      phase: Phase-5
+      phase_name: Live arrival and completion
+      items: [{item_id: "5.1", description: Secure location and ETA}, {item_id: "5.2", description: Map and arrival states}]
+  - req_id: REQ-008
+    req_description: Reserve funds before dispatch
+    priority: P1
+    plan_mapping:
+      phase: Phase-3/4
+      phase_name: Payment authorization before provider dispatch
+      items: [{item_id: "3.1", description: Selected PSP authorization adapter}, {item_id: "3.2", description: Financial reconciliation}, {item_id: "3.3", description: Sandbox verification}, {item_id: "4.3", description: Authorization-gated dispatch}]
+  - req_id: REQ-009
+    req_description: Capture only after PIN completion
+    priority: P1
+    plan_mapping:
+      phase: Phase-5
+      phase_name: Completion and payment
+      items: [{item_id: "5.3", description: Secure service completion and capture}, {item_id: "3.2", description: Financial reconciliation}, {item_id: "3.3", description: Payment tests}]
+  - req_id: REQ-010
+    req_description: Provider verification before work
+    priority: P1
+    plan_mapping:
+      phase: Phase-4
+      phase_name: Provider onboarding
+      items: [{item_id: "4.1", description: Provider onboarding and verification}, {item_id: "4.2", description: Verified provider work interface}]
+  - req_id: REQ-011
+    req_description: Ratings after completion
+    priority: P2
+    plan_mapping:
+      phase: Phase-6
+      phase_name: Operator and trust
+      items: [{item_id: "6.2", description: Ratings and customer communication}]
+  - req_id: REQ-012
+    req_description: Shared API for web and mobile
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/2/4/5/6
+      phase_name: Shared client contracts
+      items: [{item_id: "1.1", description: API boundaries}, {item_id: "2.4", description: Client journey tests}, {item_id: "4.2", description: Provider client}, {item_id: "5.2", description: Tracking clients}, {item_id: "6.1", description: Operator web console}]
+  - req_id: REQ-013
+    req_description: Authenticate users and enforce role-based access
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/5/6
+      phase_name: Secure foundation
+      items: [{item_id: "1.3", description: Identity and authorization}, {item_id: "5.1", description: Socket resource authorization}, {item_id: "6.1", description: Operator access control}]
+  - req_id: REQ-014
+    req_description: Persist business records across restarts
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/2/4/5
+      phase_name: Durable foundation
+      items: [{item_id: "1.2", description: PostgreSQL persistence}, {item_id: "2.3", description: Request lifecycle}, {item_id: "4.3", description: Persisted offers and assignment}, {item_id: "5.3", description: Persisted completion}]
+  - req_id: REQ-015
+    req_description: Provider onboarding and operator verification
+    priority: P1
+    plan_mapping:
+      phase: Phase-4/7
+      phase_name: Provider onboarding and launch approval
+      items: [{item_id: "4.1", description: Provider onboarding and review}, {item_id: "4.2", description: Provider interface}, {item_id: "7.3", description: Launch approval}]
+  - req_id: REQ-016
+    req_description: PSP authorization, capture, cancellation and refund without raw card storage
+    priority: P1
+    plan_mapping:
+      phase: Phase-0/3/5/7
+      phase_name: Payment decisions and integration
+      items: [{item_id: "0.2", description: PSP and settlement decision}, {item_id: "3.1", description: PSP adapter}, {item_id: "3.2", description: Reconciliation}, {item_id: "3.3", description: Sandbox tests}, {item_id: "5.3", description: Capture on completion}, {item_id: "7.3", description: Commercial approval}]
+  - req_id: REQ-017
+    req_description: Cancellation and release/refund behavior
+    priority: P1
+    plan_mapping:
+      phase: Phase-0/2/3
+      phase_name: Cancellation and payment outcomes
+      items: [{item_id: "0.1", description: Cancellation policy approval}, {item_id: "2.3", description: Request cancellation}, {item_id: "3.2", description: Release/refund reconciliation}, {item_id: "3.3", description: Refund tests}]
+  - req_id: REQ-018
+    req_description: Operator management of providers, requests and payment exceptions
+    priority: P1
+    plan_mapping:
+      phase: Phase-4/6
+      phase_name: Operator tools
+      items: [{item_id: "4.1", description: Verification review}, {item_id: "4.4", description: Dispatch exceptions}, {item_id: "6.1", description: Operator console}, {item_id: "6.2", description: Support workflows}]
+  - req_id: REQ-019
+    req_description: Auditable administrative, provider and financial changes
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/3/4/5/6
+      phase_name: Audit trail
+      items: [{item_id: "1.2", description: Audit persistence}, {item_id: "1.4", description: Audit implementation}, {item_id: "3.2", description: Financial event audit}, {item_id: "4.1", description: Verification audit}, {item_id: "5.3", description: Completion audit}, {item_id: "6.1", description: Operator audit}]
+  - req_id: REQ-020
+    req_description: Operational logs, health and actionable alerts
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/3/4/6/7
+      phase_name: Operations visibility
+      items: [{item_id: "1.1", description: Health/readiness}, {item_id: "1.4", description: Structured logs}, {item_id: "3.2", description: Payment reconciliation}, {item_id: "4.3", description: Dispatch outbox}, {item_id: "4.4", description: Dispatch recovery}, {item_id: "6.1", description: Operator exceptions}, {item_id: "7.2", description: Alerts and runbooks}]
+  - req_id: REQ-021
+    req_description: Tested database backup and restore
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/7
+      phase_name: Data durability and operations
+      items: [{item_id: "1.2", description: Durable database}, {item_id: "7.1", description: Backup and restore}, {item_id: "7.2", description: Recovery rehearsal}]
+  - req_id: REQ-022
+    req_description: Privacy notice and data lifecycle controls
+    priority: P1
+    plan_mapping:
+      phase: Phase-0/1/2/5/7
+      phase_name: Privacy and retention
+      items: [{item_id: "0.1", description: Retention policy approval}, {item_id: "1.4", description: Privacy/security controls}, {item_id: "2.2", description: Location consent}, {item_id: "5.1", description: Location authorization}, {item_id: "5.2", description: Map data handling}, {item_id: "7.3", description: Legal launch approval}]
+  - req_id: REQ-023
+    req_description: Abuse protection and authorization checks
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/3/5/7
+      phase_name: Abuse prevention
+      items: [{item_id: "1.1", description: Request controls}, {item_id: "1.3", description: Authorization}, {item_id: "1.4", description: Rate limits}, {item_id: "3.1", description: Payment security}, {item_id: "5.1", description: WebSocket controls}, {item_id: "7.2", description: Security validation}]
+  - req_id: REQ-024
+    req_description: Staging and production configuration, controlled release and rollback
+    priority: P1
+    plan_mapping:
+      phase: Phase-1/7
+      phase_name: Release operations
+      items: [{item_id: "1.1", description: Environment configuration}, {item_id: "7.1", description: Deployment pipeline}, {item_id: "7.2", description: Rollback tests}, {item_id: "7.3", description: Pilot go/no-go}]
+missing_requirements: []
+orphan_plan_items: []
+validation:
+  passed: true
+  errors: []
+  warnings: ["Payment, settlement, pilot area, legal/commercial policy and service-level decisions are explicit pre-launch gates."]

@@ -1,0 +1,27 @@
+unit: live-request-tracking
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    effect: "Publish provider location and ETA updates to the assigned customer."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    condition: "Subscriber is not customer or assigned provider"
+    behavior: "Reject subscription."
+    must_preserve: true
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    condition: "Location update is stale"
+    behavior: "Do not present stale location as live."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    trigger: "WebSocket disconnect"
+    outcome: "Allow reconnect and resume latest location snapshot."
+    contract: "WebSocket reconnect semantics"
+    must_preserve: true
+concurrency:
+  model: reactive
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    scope: "Location updates are append-only and not transactionally tied to request completion."
+    isolation: "none"
+    must_preserve: true

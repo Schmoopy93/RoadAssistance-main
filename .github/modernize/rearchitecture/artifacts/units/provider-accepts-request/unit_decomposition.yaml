@@ -1,0 +1,6 @@
+unit: provider-accepts-request
+commit: false
+candidate_splits:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    drivers: [data_ownership_split, concern_split]
+    rationale: "Atomic assignment policy can be separated from payment reservation and tracking activation."

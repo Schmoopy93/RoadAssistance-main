@@ -1,0 +1,13 @@
+unit: complete-and-rate
+bindings:
+  - type: route-declaration
+    name: "POST /api/v1/requests/:id/complete"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    target: "RequestCompletionController.complete"
+    must_appear_in_target: true
+runtime_config:
+  - key: "COMPLETION_PIN_LENGTH"
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:5"
+    source: env
+    default_value: "4"
+    must_appear_in_target: true

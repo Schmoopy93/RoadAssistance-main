@@ -1,0 +1,6 @@
+unit: reserve-payment
+commit: false
+candidate_splits:
+  - id: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:6"
+    drivers: [protocol_split, concern_split]
+    rationale: "Payment-provider protocol handling can be isolated behind an adapter from request reservation state."

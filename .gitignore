@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+coverage/
+apps/api/src/generated/prisma/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+*.tsbuildinfo
+.vscode/
+.idea/

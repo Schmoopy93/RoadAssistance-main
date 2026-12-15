@@ -1,0 +1,23 @@
+unit: broadcast-nearby-providers
+side_effects:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    effect: "Send a concurrent request to verified free providers in nearby radius."
+    must_preserve: true
+branches:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    condition: "No provider accepts before expiry"
+    behavior: "Expand radius or return no-provider availability for retry."
+    must_preserve: true
+error_paths:
+  - source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    trigger: "Push/WebSocket delivery failure"
+    outcome: "Record delivery failure and continue eligible-provider fanout."
+    contract: "Asynchronous retryable delivery result"
+    must_preserve: true
+concurrency:
+  model: async
+  tx_boundary:
+    source_loc: "PomoćNaPutu — On-Demand Pomoć na Putu.pptx:3"
+    scope: "Broadcast fanout is not one database transaction."
+    isolation: "none"
+    must_preserve: true
