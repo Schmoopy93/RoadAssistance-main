@@ -1,16 +1,17 @@
 {
-  "name": "@pomoc-na-putu/api",
+  "name": "@krecem/api",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file=../../.env src/index.ts",
+    "prebuild": "cross-env DATABASE_URL=postgresql://postgres:postgres@localhost:5432/road_assistance?schema=public prisma generate --schema=../../prisma/schema.prisma --config=../../prisma.config.ts",
     "build": "tsc",
     "test": "cross-env NODE_ENV=test tsx --test test/**/*.test.ts",
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@pomoc-na-putu/shared": "*",
+    "@krecem/shared": "*",
     "@prisma/client": "^7.10.1",
     "cors": "^2.8.5",
     "express": "^5.1.0",

@@ -6,7 +6,7 @@ import {
   type PriceZone,
   type ProviderTier,
   type InterventionCode,
-} from "@pomoc-na-putu/shared";
+} from "@krecem/shared";
 
 export type { PriceBreakdown, PriceZone, ProviderTier, InterventionCode };
 

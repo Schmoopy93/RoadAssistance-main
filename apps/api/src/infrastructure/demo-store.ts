@@ -1,4 +1,4 @@
-import type { Coordinates } from "@pomoc-na-putu/shared";
+import type { Coordinates } from "@krecem/shared";
 
 export type RequestStatus = "broadcast" | "accepted" | "in_progress" | "completed" | "cancelled";
 

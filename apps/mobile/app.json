@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "PomoćNaPutu",
-    "slug": "pomoc-na-putu",
+    "name": "Krećem",
+    "slug": "krecem",
     "version": "1.0.0",
     "orientation": "portrait",
     "platforms": ["ios", "android", "web"],

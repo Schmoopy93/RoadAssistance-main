@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { Server } from "socket.io";
 import { config } from "./config/env.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
+import { registerCatalogRoutes } from "./modules/catalog/catalog.routes.js";
 import { registerPaymentRoutes } from "./modules/payments/payments.routes.js";
 import { registerProviderRoutes } from "./modules/providers/providers.routes.js";
 import { registerQuoteRoutes } from "./modules/quotes/quotes.routes.js";
@@ -32,24 +33,26 @@ function corsOrigin(
 export const io = new Server(httpServer, { cors: { origin: corsOrigin } });
 
 const corsOptions: CorsOptions = {
-  origin: corsOrigin
+  origin: corsOrigin,
+  credentials: true
 };
 
 app.use(helmet({
   strictTransportSecurity: config.nodeEnv === "production" ? undefined : false
 }));
 app.use(cors(corsOptions));
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "2mb" }));
 
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", service: "pomoc-na-putu-api" });
+  res.json({ status: "ok", service: "krecem-api" });
 });
 
 app.get("/api/health/ready", (_req, res) => {
-  res.json({ status: "ready", service: "pomoc-na-putu-api" });
+  res.json({ status: "ready", service: "krecem-api" });
 });
 
 registerAuthRoutes(router);
+registerCatalogRoutes(router);
 registerQuoteRoutes(router);
 registerRequestRoutes(router, io);
 registerPaymentRoutes(router);

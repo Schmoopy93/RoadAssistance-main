@@ -5,7 +5,7 @@ export { app, httpServer, io } from "./app.js";
 
 if (process.env.NODE_ENV !== "test") {
   httpServer.listen(config.port, () => {
-    console.log(`PomoćNaPutu API listening on http://localhost:${config.port}`);
+    console.log(`Krećem API listening on http://localhost:${config.port}`);
   });
 }
 

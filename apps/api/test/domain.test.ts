@@ -41,11 +41,13 @@ import {
   reserve,
   topup,
 } from "../src/domain/wallet.service.js";
+import { pickNearestEligibleProvider } from "../src/domain/auto-dispatch.service.js";
+import type { StoredProvider, StoredRequest } from "../src/infrastructure/store.js";
 import {
   calculatePrice,
   ProviderTierNotAllowedError,
   UnknownInterventionCodeError,
-} from "@pomoc-na-putu/shared";
+} from "@krecem/shared";
 
 test("auth-user normalizes phone, verifies OTP and stores vehicle profile", async () => {
   assert.equal(normalizePhone("0641234567"), "+381641234567");
@@ -120,6 +122,42 @@ test("provider fleet enforces verification, presence and category rules", () => 
       ),
     ProviderNotAvailableError
   );
+});
+
+test("auto-dispatch selects the newest registered helper when locations are tied", () => {
+  const request = {
+    latitude: 44.8176,
+    longitude: 20.4633,
+  } as StoredRequest;
+  const baseProvider = {
+    userId: "user",
+    type: "ROADSIDE_HELPER",
+    verificationStatus: "VERIFIED",
+    workStatus: "ONLINE_AVAILABLE",
+    acceptedCategories: ["JUMP_START"],
+    ratingAverage: 5,
+    latitude: 44.8176,
+    longitude: 20.4633,
+    serviceRadiusKm: 15,
+    available: true,
+  } as StoredProvider;
+
+  const selected = pickNearestEligibleProvider(request, [
+    {
+      ...baseProvider,
+      id: "seed-provider",
+      name: "Seed provider",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+    },
+    {
+      ...baseProvider,
+      id: "registered-provider",
+      name: "Registered provider",
+      createdAt: new Date("2026-12-15T18:00:00Z"),
+    },
+  ]);
+
+  assert.equal(selected?.id, "registered-provider");
 });
 
 test("completion PIN is hashed and validated", () => {

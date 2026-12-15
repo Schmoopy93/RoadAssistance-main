@@ -1,32 +1,54 @@
 import type { Request, Response, Router } from "express";
 import { randomUUID } from "node:crypto";
-import { UnknownInterventionCodeError } from "@pomoc-na-putu/shared";
+import { resolveInterventionCode, UnknownInterventionCodeError } from "@krecem/shared";
 import { getStore } from "../../infrastructure/store.js";
 import { normalizePhone, InvalidPhoneError } from "../../domain/auth.service.js";
+import { findCatalogJobType } from "../../domain/catalog.service.js";
 import {
   InvalidProviderStatusTransitionError,
   ProviderCategoryNotAllowedError,
   ProviderNotVerifiedError,
+  canAcceptCategory,
   defaultCategoriesForType,
+  inferProviderTypeFromJobs,
   normalizeAcceptedCategories,
+  normalizeVerticalCodes,
   toProviderTier,
   transitionWorkStatus,
   workStatusToAvailable,
 } from "../../domain/provider-fleet.service.js";
 import * as wallet from "../../domain/wallet.service.js";
 import {
+  InvalidProviderCredentialsError,
+  ProviderSessionError,
+  authenticateProvider,
+  createProviderSession,
+  hashProviderPassword,
+  resolveProviderSession,
+  revokeProviderSession,
+} from "../../domain/provider-auth.service.js";
+import {
   providerCategoriesSchema,
+  providerLoginSchema,
+  providerProfileSchema,
   providerRegisterSchema,
+  providerServiceSchema,
+  providerServiceUpdateSchema,
   providerVerifySchema,
   providerWorkStatusSchema,
 } from "../schemas.js";
+import { getProviderAvatar, setProviderAvatar } from "../../infrastructure/avatar-store.js";
 
-function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeof getStore>>["findProviderById"]>>) {
+async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeof getStore>>["findProviderById"]>>) {
   if (!provider) return null;
+  const overlayAvatar = await getProviderAvatar(provider.id);
   return {
     id: provider.id,
     userId: provider.userId,
     name: provider.name,
+    bio: provider.bio ?? "",
+    avatarUrl: overlayAvatar ?? provider.avatarUrl ?? null,
+    serviceArea: provider.serviceArea ?? "",
     type: provider.type,
     tier: toProviderTier(provider.type),
     verificationStatus: provider.verificationStatus,
@@ -40,14 +62,329 @@ function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeof getS
   };
 }
 
+async function requireProvider(req: Request): Promise<Awaited<ReturnType<typeof resolveProviderSession>>> {
+  return resolveProviderSession(req.header("cookie"));
+}
+
+function setProviderSessionCookie(res: Response, token: string, expiresAt: Date): void {
+  res.cookie("provider_session", token, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    expires: expiresAt,
+  });
+}
+
+function clearProviderSessionCookie(res: Response): void {
+  res.clearCookie("provider_session", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+  });
+}
+
 export function registerProviderRoutes(router: Router): void {
+  router.post("/api/v1/providers/session", async (req: Request, res: Response) => {
+    const parsed = providerLoginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid provider login input" });
+    }
+
+    try {
+      const phone = normalizePhone(parsed.data.phone);
+      const session = await authenticateProvider(phone, parsed.data.password);
+      setProviderSessionCookie(res, session.token, session.expiresAt);
+      return res.json({
+        expiresAt: session.expiresAt.toISOString(),
+        provider: await toFleetJson(session.provider),
+      });
+    } catch (error) {
+      if (error instanceof InvalidProviderCredentialsError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.delete("/api/v1/providers/session", async (req: Request, res: Response) => {
+    await revokeProviderSession(req.header("cookie"));
+    clearProviderSessionCookie(res);
+    return res.status(204).send();
+  });
+
+  router.get("/api/v1/providers/me", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      return res.json(await toFleetJson(provider));
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.get("/api/v1/providers/me/requests", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const requests = await store.listRequestsForProvider(provider.id);
+      return res.json({
+        requests: requests.map((request) => ({
+          id: request.id,
+          category: request.category,
+          status: request.status,
+          quoteAmount: request.quoteAmount,
+          currency: request.currency,
+          latitude: request.latitude,
+          longitude: request.longitude,
+          createdAt: request.createdAt,
+          updatedAt: request.updatedAt,
+        })),
+      });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.patch("/api/v1/providers/me", async (req: Request, res: Response) => {
+    const parsed = providerProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid provider profile input" });
+    }
+
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      let acceptedCategories = provider.acceptedCategories;
+      let nextType = provider.type;
+      if (parsed.data.categories) {
+        if (parsed.data.categories.length === 0) {
+          return res.status(400).json({ error: "Izaberite bar jednu veštinu na profilu." });
+        }
+        nextType = inferProviderTypeFromJobs(parsed.data.categories);
+        acceptedCategories = normalizeAcceptedCategories(nextType, parsed.data.categories);
+        normalizeVerticalCodes(parsed.data.verticalCodes, acceptedCategories);
+      }
+      if (parsed.data.avatarUrl !== undefined) {
+        await setProviderAvatar(provider.id, parsed.data.avatarUrl);
+      }
+
+      const patch: {
+        name?: string;
+        bio?: string;
+        serviceArea?: string;
+        latitude?: number;
+        longitude?: number;
+        serviceRadiusKm?: number;
+        type?: string;
+        acceptedCategories?: typeof acceptedCategories;
+      } = {};
+      if (parsed.data.name !== undefined) patch.name = parsed.data.name;
+      if (parsed.data.bio !== undefined) patch.bio = parsed.data.bio;
+      if (parsed.data.serviceArea !== undefined) patch.serviceArea = parsed.data.serviceArea;
+      if (parsed.data.latitude !== undefined) patch.latitude = parsed.data.latitude;
+      if (parsed.data.longitude !== undefined) patch.longitude = parsed.data.longitude;
+      if (parsed.data.serviceRadiusKm !== undefined) patch.serviceRadiusKm = parsed.data.serviceRadiusKm;
+      if (parsed.data.categories) {
+        patch.acceptedCategories = acceptedCategories;
+        patch.type = nextType;
+      }
+
+      const updated = Object.keys(patch).length > 0
+        ? await store.updateProvider(provider.id, patch)
+        : provider;
+      return res.json(await toFleetJson(updated));
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      if (
+        error instanceof ProviderCategoryNotAllowedError ||
+        error instanceof UnknownInterventionCodeError
+      ) {
+        return res.status(403).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.get("/api/v1/providers/me/services", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      return res.json({ services: await store.listProviderServices(provider.id) });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.post("/api/v1/providers/me/services", async (req: Request, res: Response) => {
+    const parsed = providerServiceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid provider service input" });
+    }
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      if (parsed.data.jobTypeCode) {
+        const job = findCatalogJobType(parsed.data.jobTypeCode);
+        if (!job) {
+          return res.status(422).json({ error: `Unknown job type: ${parsed.data.jobTypeCode}` });
+        }
+        if (!provider.acceptedCategories.includes(job.code)) {
+          return res.status(403).json({ error: `Provider cannot offer job type ${job.code}` });
+        }
+      }
+      const service = await store.createProviderService({
+        providerId: provider.id,
+        jobTypeCode: parsed.data.jobTypeCode,
+        name: parsed.data.name,
+        description: parsed.data.description,
+        priceRsd: parsed.data.priceRsd,
+        active: parsed.data.active,
+      });
+      return res.status(201).json(service);
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.patch("/api/v1/providers/me/services/:serviceId", async (req: Request, res: Response) => {
+    const parsed = providerServiceUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid provider service input" });
+    }
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const service = await store.updateProviderService(
+        provider.id,
+        String(req.params.serviceId),
+        parsed.data
+      );
+      if (!service) return res.status(404).json({ error: "Service not found" });
+      return res.json(service);
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.delete("/api/v1/providers/me/services/:serviceId", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const deleted = await store.deleteProviderService(provider.id, String(req.params.serviceId));
+      if (!deleted) return res.status(404).json({ error: "Service not found" });
+      return res.status(204).send();
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
   router.get("/api/v1/providers", async (req: Request, res: Response) => {
     const store = await getStore();
     const all = String(req.query.all) === "true";
     const providers = all
       ? await store.listProviders()
       : await store.findVerifiedAvailableProviders();
-    return res.json(providers.map((p) => toFleetJson(p)));
+    return res.json(await Promise.all(providers.map((p) => toFleetJson(p))));
+  });
+
+  router.get("/api/v1/providers/catalog", async (req: Request, res: Response) => {
+    const store = await getStore();
+    const category = typeof req.query.category === "string" ? req.query.category.trim() : "";
+    const providers = await store.findVerifiedAvailableProviders();
+    const catalog = await Promise.all(providers.map(async (provider) => ({
+      provider: await toFleetJson(provider),
+      services: (await store.listProviderServices(provider.id))
+        .filter((service) => service.active),
+    })));
+
+    const withServices = catalog.filter((item) => item.provider && item.services.length > 0);
+    if (!category) {
+      return res.json({ providers: withServices });
+    }
+
+    try {
+      const catalogJob = findCatalogJobType(category);
+      let code: string;
+      let label: string;
+      if (catalogJob) {
+        code = catalogJob.code;
+        label = catalogJob.label.toLowerCase();
+      } else {
+        code = resolveInterventionCode(category);
+        label = code.toLowerCase();
+      }
+
+      const serviceMatchesCategory = (serviceName: string) => {
+        const normalized = serviceName.trim().toLowerCase();
+        if (!normalized) return false;
+        if (normalized === label || normalized === code.toLowerCase()) return true;
+        if (label && (normalized.includes(label) || label.includes(normalized))) return true;
+        return false;
+      };
+
+      return res.json({
+        providers: withServices.filter((item) => {
+          if (!canAcceptCategory(item.provider!, category)) return false;
+          return item.services.some((service) => serviceMatchesCategory(service.name));
+        }),
+      });
+    } catch (error) {
+      if (error instanceof UnknownInterventionCodeError) {
+        return res.status(422).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.get("/api/v1/providers/me/offers", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const offers = await store.listPendingOffersForProvider(provider.id);
+      return res.json({
+        offers: offers.map((offer) => ({
+          id: offer.id,
+          requestId: offer.requestId,
+          expiresAt: offer.expiresAt,
+          request: {
+            id: offer.request.id,
+            category: offer.request.category,
+            quoteAmount: offer.request.quoteAmount,
+            currency: offer.request.currency,
+            etaMinutes: offer.request.etaMinutes,
+            latitude: offer.request.latitude,
+            longitude: offer.request.longitude,
+            createdAt: offer.request.createdAt,
+          },
+        })),
+      });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
   });
 
   router.post("/api/v1/providers/register", async (req: Request, res: Response) => {
@@ -70,12 +407,21 @@ export function registerProviderRoutes(router: Router): void {
     }
 
     const store = await getStore();
-    const type = parsed.data.type;
-    let acceptedCategories;
+    if (await store.findProviderByPhone(phone)) {
+      return res.status(409).json({ error: "Provider with this phone number already exists." });
+    }
+    let acceptedCategories: ReturnType<typeof normalizeAcceptedCategories> = [];
+    let type = parsed.data.type ?? "ROADSIDE_HELPER";
     try {
-      acceptedCategories = parsed.data.categories?.length
-        ? normalizeAcceptedCategories(type, parsed.data.categories)
-        : defaultCategoriesForType(type);
+      if (parsed.data.categories?.length) {
+        type = parsed.data.type ?? inferProviderTypeFromJobs(parsed.data.categories);
+        acceptedCategories = normalizeAcceptedCategories(type, parsed.data.categories);
+        normalizeVerticalCodes(parsed.data.verticalCodes, acceptedCategories);
+      } else if (parsed.data.verticalCodes?.length) {
+        return res.status(400).json({
+          error: "Izaberite bar jedan posao unutar izabranih delatnosti.",
+        });
+      }
     } catch (error) {
       if (
         error instanceof ProviderCategoryNotAllowedError ||
@@ -92,7 +438,11 @@ export function registerProviderRoutes(router: Router): void {
 
     const created = await store.createProvider({
       userId: randomUUID(),
+      phone,
       name: parsed.data.name.trim(),
+      bio: parsed.data.bio,
+      serviceArea: parsed.data.serviceArea,
+      passwordHash: await hashProviderPassword(parsed.data.password),
       type,
       verificationStatus: autoVerify ? "VERIFIED" : "PENDING",
       workStatus: "OFFLINE",
@@ -103,22 +453,36 @@ export function registerProviderRoutes(router: Router): void {
       serviceRadiusKm: parsed.data.serviceRadiusKm,
     });
 
-    await wallet.grantWelcomeBonus(created.userId).catch(() => undefined);
+    await wallet.grantWelcomeBonus(created.id).catch(() => undefined);
 
+    const session = await createProviderSession(created);
+    setProviderSessionCookie(res, session.token, session.expiresAt);
     return res.status(201).json({
-      ...toFleetJson(created),
+      ...(await toFleetJson(created)),
+      expiresAt: session.expiresAt.toISOString(),
       phone,
       message: autoVerify
-        ? "Nalog je kreiran i odmah verifikovan. Uključite dostupnost da primate zahteve."
+        ? acceptedCategories.length
+          ? "Nalog je kreiran. Objavi cene za izabrane poslove da biste primali zahteve."
+          : "Nalog je kreiran. Dopunite profil sa bar jednom veštinom da primate zahteve."
         : "Nalog je kreiran i čeka verifikaciju administratora.",
     });
+  });
+
+  router.get("/api/v1/providers/:id/services", async (req: Request, res: Response) => {
+    const store = await getStore();
+    const provider = await store.findProviderById(String(req.params.id));
+    if (!provider) return res.status(404).json({ error: "Provider not found" });
+    const services = (await store.listProviderServices(provider.id))
+      .filter((service) => service.active);
+    return res.json({ services });
   });
 
   router.get("/api/v1/providers/:id", async (req: Request, res: Response) => {
     const store = await getStore();
     const provider = await store.findProviderById(String(req.params.id));
     if (!provider) return res.status(404).json({ error: "Provider not found" });
-    return res.json(toFleetJson(provider));
+    return res.json(await toFleetJson(provider));
   });
 
   router.post("/api/v1/providers/:id/status", async (req: Request, res: Response) => {
@@ -143,7 +507,7 @@ export function registerProviderRoutes(router: Router): void {
         workStatus: next,
         available: workStatusToAvailable(next),
       });
-      return res.json(toFleetJson(updated));
+      return res.json(await toFleetJson(updated));
     } catch (error) {
       if (error instanceof ProviderNotVerifiedError) {
         return res.status(403).json({ error: error.message });
@@ -170,10 +534,20 @@ export function registerProviderRoutes(router: Router): void {
 
     try {
       const acceptedCategories = parsed.data.categories.length
-        ? normalizeAcceptedCategories(provider.type, parsed.data.categories)
+        ? normalizeAcceptedCategories(
+            inferProviderTypeFromJobs(parsed.data.categories),
+            parsed.data.categories
+          )
         : defaultCategoriesForType(provider.type);
-      const updated = await store.updateProvider(provider.id, { acceptedCategories });
-      return res.json(toFleetJson(updated));
+      const nextType = parsed.data.categories.length
+        ? inferProviderTypeFromJobs(acceptedCategories)
+        : provider.type;
+      normalizeVerticalCodes(parsed.data.verticalCodes, acceptedCategories);
+      const updated = await store.updateProvider(provider.id, {
+        acceptedCategories,
+        type: nextType,
+      });
+      return res.json(await toFleetJson(updated));
     } catch (error) {
       if (
         error instanceof ProviderCategoryNotAllowedError ||
@@ -220,6 +594,6 @@ export function registerProviderRoutes(router: Router): void {
       latitude: lat,
       longitude: lng,
     });
-    return res.json(toFleetJson(updated));
+    return res.json(await toFleetJson(updated));
   });
 }

@@ -13,6 +13,7 @@ export type AssistanceRequestEvent =
   | "PROVIDER_EN_ROUTE"
   | "PROVIDER_ON_SITE"
   | "COMPLETION_CONFIRMED"
+  | "PROVIDER_SELF_COMPLETED"
   | "CANCELLED_BY_CUSTOMER"
   | "CANCELLED_BY_PROVIDER"
   | "CANCELLED_BY_SYSTEM";
@@ -62,6 +63,12 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
       refundProviderCredits: false,
       captureProviderCredits: false,
     },
+    CANCELLED_BY_PROVIDER: {
+      newStatus: "CANCELLED",
+      applyProviderPenalty: false,
+      refundProviderCredits: false,
+      captureProviderCredits: false,
+    },
     CANCELLED_BY_SYSTEM: {
       newStatus: "CANCELLED",
       applyProviderPenalty: false,
@@ -70,6 +77,18 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
     },
   },
   ASSIGNED: {
+    PROVIDER_SELF_COMPLETED: {
+      newStatus: "COMPLETED",
+      applyProviderPenalty: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
+    },
+    COMPLETION_CONFIRMED: {
+      newStatus: "COMPLETED",
+      applyProviderPenalty: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
+    },
     PROVIDER_EN_ROUTE: {
       newStatus: "EN_ROUTE",
       applyProviderPenalty: false,
@@ -96,6 +115,18 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
     },
   },
   EN_ROUTE: {
+    PROVIDER_SELF_COMPLETED: {
+      newStatus: "COMPLETED",
+      applyProviderPenalty: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
+    },
+    COMPLETION_CONFIRMED: {
+      newStatus: "COMPLETED",
+      applyProviderPenalty: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
+    },
     PROVIDER_ON_SITE: {
       newStatus: "ON_SITE",
       applyProviderPenalty: false,
@@ -122,6 +153,12 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
     },
   },
   ON_SITE: {
+    PROVIDER_SELF_COMPLETED: {
+      newStatus: "COMPLETED",
+      applyProviderPenalty: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
+    },
     COMPLETION_CONFIRMED: {
       newStatus: "COMPLETED",
       applyProviderPenalty: false,

@@ -1,5 +1,5 @@
 {
-  "name": "@pomoc-na-putu/mobile",
+  "name": "@krecem/mobile",
   "version": "0.1.0",
   "private": true,
   "main": "index.ts",
@@ -12,7 +12,7 @@
     "test": "tsx --test test/**/*.test.ts"
   },
   "dependencies": {
-    "@pomoc-na-putu/shared": "*",
+    "@krecem/shared": "*",
     "expo": "~54.0.25",
     "expo-constants": "~18.0.14",
     "expo-location": "~19.0.8",

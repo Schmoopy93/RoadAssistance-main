@@ -1,4 +1,4 @@
-import type { CreateRequestInput, Coordinates } from "@pomoc-na-putu/shared";
+import type { CreateRequestInput, Coordinates } from "@krecem/shared";
 
 export function resolveMobileApiUrl(configuredUrl?: string, hostUri?: string | null): string {
   const configured = configuredUrl?.trim();

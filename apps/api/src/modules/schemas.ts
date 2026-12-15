@@ -46,7 +46,8 @@ export const providerWorkStatusSchema = z.object({
 });
 
 export const providerCategoriesSchema = z.object({
-  categories: z.array(z.string().min(2)).max(20)
+  categories: z.array(z.string().min(2)).max(40),
+  verticalCodes: z.array(z.string().min(2).max(40)).max(20).optional()
 });
 
 export const providerVerifySchema = z.object({
@@ -56,19 +57,57 @@ export const providerVerifySchema = z.object({
 export const providerRegisterSchema = z.object({
   name: z.string().trim().min(2).max(80),
   phone: z.string().min(8).max(32),
-  type: z.enum(["ROADSIDE_HELPER", "PROFESSIONAL"]),
+  password: z.string().min(8).max(72),
+  type: z.enum(["ROADSIDE_HELPER", "PROFESSIONAL"]).optional(),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
   serviceRadiusKm: z.number().min(1).max(100).optional().default(15),
-  categories: z.array(z.string().min(2)).max(20).optional()
+  verticalCodes: z.array(z.string().min(2).max(40)).max(20).optional(),
+  categories: z.array(z.string().min(2)).max(40).optional(),
+  bio: z.string().trim().max(1000).optional(),
+  serviceArea: z.string().trim().max(120).optional()
 });
+
+export const providerLoginSchema = z.object({
+  phone: z.string().min(8).max(32),
+  password: z.string().min(8).max(72)
+});
+
+export const providerProfileSchema = z.object({
+  name: z.string().trim().min(2).max(80).optional(),
+  bio: z.string().trim().max(1000).optional(),
+  avatarUrl: z
+    .union([
+      z.null(),
+      z.string().regex(/^data:image\/(jpeg|jpg|png|webp);base64,/i, "Avatar must be an image data URL").max(500_000),
+    ])
+    .optional(),
+  serviceArea: z.string().trim().max(120).optional(),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  serviceRadiusKm: z.number().min(1).max(100).optional(),
+  categories: z.array(z.string().min(2)).max(40).optional(),
+  verticalCodes: z.array(z.string().min(2).max(40)).max(20).optional()
+});
+
+export const providerServiceSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(1000).optional(),
+  priceRsd: z.number().positive().max(1_000_000),
+  active: z.boolean().optional().default(true),
+  jobTypeCode: z.string().trim().min(2).max(40).optional()
+});
+
+export const providerServiceUpdateSchema = providerServiceSchema.partial();
 
 export const requestSchema = z.object({
   category: z.string().min(2),
   description: z.string().optional(),
   location: locationSchema,
   paymentMethodId: z.string().optional(),
-  customerId: z.string().uuid().optional()
+  customerId: z.string().uuid().optional(),
+  providerId: z.string().uuid().optional(),
+  serviceId: z.string().uuid().optional()
 });
 
 export const acceptSchema = z.object({

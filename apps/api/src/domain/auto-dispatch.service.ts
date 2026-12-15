@@ -22,30 +22,38 @@ function distanceKm(
   return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
 }
 
-function pickNearest(
+export function pickNearestEligibleProvider(
   request: StoredRequest,
   providers: StoredProvider[]
 ): StoredProvider | null {
-  if (providers.length === 0) return null;
-  return [...providers].sort(
-    (left, right) =>
-      distanceKm(request, left) - distanceKm(request, right)
-  )[0];
+  return [...providers]
+    .filter((provider) => distanceKm(request, provider) <= provider.serviceRadiusKm)
+    .sort((left, right) => {
+      const distanceDifference =
+        distanceKm(request, left) - distanceKm(request, right);
+      if (distanceDifference !== 0) return distanceDifference;
+
+      const registrationDifference =
+        (right.createdAt?.getTime() ?? 0) - (left.createdAt?.getTime() ?? 0);
+      if (registrationDifference !== 0) return registrationDifference;
+
+      return left.id.localeCompare(right.id);
+    })[0] ?? null;
 }
 
 async function ensureCredits(provider: StoredProvider, requestId: string, quoteAmount: number) {
-  await wallet.grantWelcomeBonus(provider.userId).catch(() => undefined);
+  await wallet.grantWelcomeBonus(provider.id).catch(() => undefined);
   try {
-    await wallet.reserve(provider.userId, requestId, quoteAmount);
+    await wallet.reserve(provider.id, requestId, quoteAmount);
   } catch (error) {
     if (!(error instanceof wallet.InsufficientCreditsError)) throw error;
     await wallet.topup(
-      provider.userId,
+      provider.id,
       Math.max(5_000, quoteAmount),
       `auto-topup:${requestId}:${provider.id}`,
       "Auto top-up for dispatch"
     );
-    await wallet.reserve(provider.userId, requestId, quoteAmount);
+    await wallet.reserve(provider.id, requestId, quoteAmount);
   }
 }
 
@@ -91,7 +99,7 @@ export async function dispatchNearestProvider(
   const eligible = (await store.findVerifiedAvailableProviders()).filter((candidate) =>
     canAcceptCategory(candidate, record.category)
   );
-  const provider = pickNearest(record, eligible);
+  const provider = pickNearestEligibleProvider(record, eligible);
   if (!provider) {
     io.emit("request.matching_failed", {
       requestId,
@@ -112,7 +120,7 @@ export async function dispatchNearestProvider(
   });
 
   if (!assigned) {
-    await wallet.refund(provider.userId, requestId, quoteAmount).catch(() => undefined);
+    await wallet.refund(provider.id, requestId, quoteAmount).catch(() => undefined);
     return null;
   }
 

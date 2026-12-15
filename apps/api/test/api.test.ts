@@ -319,3 +319,156 @@ test("auth OTP, vehicle profile and banned cash request guard", async () => {
   });
   assert.equal(blockedRequest.status, 403);
 });
+
+test("provider session, profile and service list", async () => {
+  const phone = `061${String(Date.now()).slice(-7)}`;
+  const registerResponse = await fetch(`${baseUrl}/api/v1/providers/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      name: "Test Majstor",
+      phone,
+      password: "test-password",
+      type: "PROFESSIONAL",
+      latitude: 44.8176,
+      longitude: 20.4633,
+      serviceRadiusKm: 30,
+      bio: "Specijalista za kvarove na putu.",
+      serviceArea: "Beograd i okolina",
+      categories: ["MECHANIC", "ELECTRICAL"]
+    })
+  });
+  assert.equal(registerResponse.status, 201);
+  const registered = await registerResponse.json();
+  assert.ok(registered.id);
+  const registerCookie = registerResponse.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(registerCookie);
+
+  const meResponse = await fetch(`${baseUrl}/api/v1/providers/me`, {
+    headers: { cookie: registerCookie }
+  });
+  assert.equal(meResponse.status, 200);
+  assert.equal((await meResponse.json()).bio, "Specijalista za kvarove na putu.");
+
+  const updateResponse = await fetch(`${baseUrl}/api/v1/providers/me`, {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      cookie: registerCookie
+    },
+    body: JSON.stringify({
+      bio: "Radim dijagnostiku i servis na terenu.",
+      serviceArea: "Beograd, Zemun i Novi Beograd",
+      serviceRadiusKm: 40,
+      categories: ["MECHANIC"]
+    })
+  });
+  assert.equal(updateResponse.status, 200);
+  const updated = await updateResponse.json();
+  assert.equal(updated.serviceArea, "Beograd, Zemun i Novi Beograd");
+  assert.deepEqual(updated.acceptedCategories, ["MECHANIC"]);
+
+  const loginResponse = await fetch(`${baseUrl}/api/v1/providers/session`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ phone, password: "test-password" })
+  });
+  assert.equal(loginResponse.status, 200);
+  const login = await loginResponse.json();
+  assert.equal(login.provider.id, registered.id);
+  const loginCookie = loginResponse.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(loginCookie);
+
+  const requestsResponse = await fetch(`${baseUrl}/api/v1/providers/me/requests`, {
+    headers: { cookie: loginCookie }
+  });
+  assert.equal(requestsResponse.status, 200);
+  assert.deepEqual((await requestsResponse.json()).requests, []);
+
+  const createServiceResponse = await fetch(`${baseUrl}/api/v1/providers/me/services`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      cookie: loginCookie
+    },
+    body: JSON.stringify({
+      name: "Dijagnostika",
+      description: "Pregled električnih sistema",
+      priceRsd: 3500
+    })
+  });
+  assert.equal(createServiceResponse.status, 201);
+  const service = await createServiceResponse.json();
+  assert.equal(service.priceRsd, 3500);
+
+  const servicesResponse = await fetch(`${baseUrl}/api/v1/providers/me/services`, {
+    headers: { cookie: loginCookie }
+  });
+  assert.equal(servicesResponse.status, 200);
+  assert.equal((await servicesResponse.json()).services[0].name, "Dijagnostika");
+
+  const publicServicesResponse = await fetch(
+    `${baseUrl}/api/v1/providers/${registered.id}/services`
+  );
+  const publicServicesBody = await publicServicesResponse.text();
+  assert.equal(
+    publicServicesResponse.status,
+    200,
+    `${registered.id}: ${publicServicesBody}`
+  );
+  assert.equal(JSON.parse(publicServicesBody).services[0].priceRsd, 3500);
+
+  const onlineResponse = await fetch(
+    `${baseUrl}/api/v1/providers/${registered.id}/status`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ status: "ONLINE_AVAILABLE" })
+    }
+  );
+  assert.equal(onlineResponse.status, 200);
+
+  const directRequestResponse = await fetch(`${baseUrl}/api/v1/requests`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      category: "Dijagnostika",
+      location: { latitude: 44.8176, longitude: 20.4633 },
+      providerId: registered.id,
+      serviceId: service.id
+    })
+  });
+  assert.equal(directRequestResponse.status, 201);
+  const directRequest = await directRequestResponse.json();
+  assert.equal(directRequest.providerId, registered.id);
+  assert.equal(directRequest.quote.amount, 3500);
+
+  const offersResponse = await fetch(`${baseUrl}/api/v1/providers/me/offers`, {
+    headers: { cookie: loginCookie }
+  });
+  assert.equal(offersResponse.status, 200);
+  const offers = (await offersResponse.json()).offers;
+  assert.equal(offers[0].requestId, directRequest.id);
+
+  const acceptOfferResponse = await fetch(
+    `${baseUrl}/api/v1/requests/${directRequest.id}/accept`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ providerId: registered.id })
+    }
+  );
+  assert.equal(acceptOfferResponse.status, 200);
+  assert.equal((await acceptOfferResponse.json()).status, "ASSIGNED");
+
+  const logoutResponse = await fetch(`${baseUrl}/api/v1/providers/session`, {
+    method: "DELETE",
+    headers: { cookie: loginCookie }
+  });
+  assert.equal(logoutResponse.status, 204);
+
+  const expiredSession = await fetch(`${baseUrl}/api/v1/providers/me`, {
+    headers: { cookie: loginCookie }
+  });
+  assert.equal(expiredSession.status, 401);
+});

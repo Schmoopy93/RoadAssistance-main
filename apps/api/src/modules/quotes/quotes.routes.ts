@@ -3,7 +3,7 @@ import { getPriceQuote, getAllowedTiers } from "../../domain/pricing.service.js"
 import {
   ProviderTierNotAllowedError,
   UnknownInterventionCodeError,
-} from "@pomoc-na-putu/shared";
+} from "@krecem/shared";
 import { quoteSchema } from "../schemas.js";
 
 export function registerQuoteRoutes(router: Router): void {

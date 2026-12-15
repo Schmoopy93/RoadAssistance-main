@@ -1,0 +1,3596 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
+import { io, type Socket } from "socket.io-client";
+import MapView from "./MapView";
+import { useToast } from "./toast";
+
+const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
+const ACTIVE_REQUEST_KEY = "pnp.activeRequest";
+const COOKIE_CONSENT_KEY = "pnp.cookieConsent";
+
+type CookieConsent = "all" | "essential";
+
+function loadCookieConsent(): CookieConsent | null {
+  try {
+    const raw = localStorage.getItem(COOKIE_CONSENT_KEY);
+    if (raw === "all" || raw === "essential") return raw;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCookieConsent(value: CookieConsent) {
+  try {
+    localStorage.setItem(COOKIE_CONSENT_KEY, value);
+  } catch {
+    // Ignore storage failures; banner may reappear next visit.
+  }
+}
+
+async function reverseGeocodeLabel(latitude: number, longitude: number): Promise<string> {
+  try {
+    const url = new URL("https://nominatim.openstreetmap.org/reverse");
+    url.searchParams.set("format", "jsonv2");
+    url.searchParams.set("lat", String(latitude));
+    url.searchParams.set("lon", String(longitude));
+    url.searchParams.set("zoom", "17");
+    url.searchParams.set("addressdetails", "1");
+    const response = await fetch(url.toString(), {
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) throw new Error("reverse geocode failed");
+    const data = await response.json() as {
+      display_name?: string;
+      name?: string;
+      address?: {
+        road?: string;
+        pedestrian?: string;
+        suburb?: string;
+        neighbourhood?: string;
+        city_district?: string;
+        city?: string;
+        town?: string;
+        village?: string;
+        municipality?: string;
+        house_number?: string;
+      };
+    };
+    const address = data.address ?? {};
+    const street = address.road || address.pedestrian || data.name;
+    const streetLine = street
+      ? `${street}${address.house_number ? ` ${address.house_number}` : ""}`
+      : "";
+    const area = address.suburb || address.neighbourhood || address.city_district || "";
+    const city = address.city || address.town || address.village || address.municipality || "";
+    const parts = [streetLine, area, city].filter(Boolean);
+    if (parts.length > 0) return [...new Set(parts)].slice(0, 3).join(", ");
+    if (data.display_name) return data.display_name.split(",").slice(0, 3).join(",").trim();
+  } catch {
+    // Fall through to coordinates.
+  }
+  return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+}
+
+const ROUTE_SEO: Record<string, { title: string; description: string }> = {
+  home: {
+    title: "Krećem — Pomoć na putu u Srbiji",
+    description: "Izaberite kvar, vidite kvalifikovane majstore u okolini i pošaljite zahtev. Cena je poznata unapred, praćenje uživo.",
+  },
+  about: {
+    title: "O nama — Krećem",
+    description: "Saznajte šta radi Krećem, kako teče zahtev za vozače i majstore, i kako se vrši plaćanje.",
+  },
+  cookies: {
+    title: "Kolačići — Krećem",
+    description: "Politika kolačića: koje podatke čuvamo, zašto i koliko dugo na sajtu Krećem.",
+  },
+  login: {
+    title: "Prijava za majstore — Krećem",
+    description: "Prijavite se ili registrujte kao majstor / putna pomoć i primajte zahteve u svojoj zoni.",
+  },
+  dashboard: {
+    title: "Dashboard — Krećem",
+    description: "Radni prostor majstora: zahtevi, usluge, profil i novčanik.",
+  },
+  requests: {
+    title: "Zahtevi — Krećem",
+    description: "Pregled i upravljanje zahtevima majstora na Krećem.",
+  },
+  services: {
+    title: "Usluge i cene — Krećem",
+    description: "Cenovnik i usluge majstora na platformi Krećem.",
+  },
+  profile: {
+    title: "Profil — Krećem",
+    description: "Profil majstora, veštine, područje rada i novčanik na Krećem.",
+  },
+};
+
+type CatalogJob = {
+  value: string;
+  label: string;
+  hint: string;
+  code: string;
+  verticalCode: string;
+};
+
+type CatalogVertical = {
+  code: string;
+  label: string;
+  hint?: string | null;
+};
+
+const FALLBACK_VERTICALS: CatalogVertical[] = [
+  { code: "ROADSIDE", label: "Putna pomoć", hint: "Kvarovi i asistencija na putu" },
+  { code: "PLUMBING", label: "Vodoinstalater", hint: "Voda, kanalizacija, grejanje" },
+  { code: "ELECTRICAL_HOME", label: "Električar", hint: "Kućne i poslovne instalacije" },
+  { code: "HVAC", label: "Klima i grejanje", hint: "Montaža i servis klima uređaja" },
+  { code: "LOCKSMITH", label: "Bravar", hint: "Brave, ključevi, hitno otvaranje" },
+  { code: "CLEANING", label: "Čišćenje", hint: "Stan, kancelarija, dubinsko čišćenje" },
+  { code: "HANDYMAN", label: "Majstorski radovi", hint: "Sitne popravke i montaže" },
+  { code: "APPLIANCE", label: "Servis uređaja", hint: "Veš mašine, frižideri, šporeti" },
+  { code: "PAINTING", label: "Moleraj", hint: "Unutrašnje i spoljašnje farbanje" },
+  { code: "CARPENTRY", label: "Stolarija", hint: "Nameštaj, vrata, montaža" },
+  { code: "MOVING", label: "Selidbe", hint: "Pakovanje, prenos, demontaža" },
+  { code: "PEST_CONTROL", label: "Dezinsekcija", hint: "Insekti, glodari, preventiva" },
+  { code: "LANDSCAPING", label: "Bašta i dvorište", hint: "Košenje, uređenje, održavanje" },
+  { code: "IT_HOME", label: "IT i pametni dom", hint: "Mreža, TV, pametni uređaji" },
+];
+
+const FALLBACK_CATEGORIES: CatalogJob[] = [
+  { value: "battery", label: "Akumulator", hint: "Paljenje na kablove", code: "JUMP_START", verticalCode: "ROADSIDE" },
+  { value: "flat tire", label: "Guma", hint: "Zamena / krpljenje", code: "TIRE_ASSIST", verticalCode: "ROADSIDE" },
+  { value: "fuel", label: "Gorivo", hint: "Dostava do vozila", code: "FUEL_DELIVERY", verticalCode: "ROADSIDE" },
+  { value: "lockout", label: "Zaključano", hint: "Otvaranje bez oštećenja", code: "LOCKOUT", verticalCode: "ROADSIDE" },
+  { value: "towing", label: "Šlep", hint: "Prevoz do servisa", code: "TOW_OTHER", verticalCode: "ROADSIDE" },
+  { value: "mechanic", label: "Mehaničar", hint: "Popravka na terenu", code: "MECHANIC", verticalCode: "ROADSIDE" },
+  { value: "accident", label: "Nezgoda", hint: "Hitna asistencija", code: "ACCIDENT", verticalCode: "ROADSIDE" },
+  { value: "electrical", label: "Elektrika", hint: "Dijagnostika kvarova", code: "ELECTRICAL", verticalCode: "ROADSIDE" },
+];
+
+type Mode = "driver" | "helper";
+type DriverScreen = "home" | "quote" | "waiting" | "tracking" | "complete";
+type HelperDashboardTab = "overview" | "requests" | "services" | "profile";
+type PaymentMethod = "CASH" | "CARD";
+type PaymentReservationStatus = "none" | "authorized" | "captured" | "failed";
+
+type PersistedDriverRequest = {
+  requestId: string;
+  screen: "waiting" | "tracking" | "complete";
+  serviceName?: string;
+  servicePrice?: number;
+  providerName?: string;
+  providerId?: string;
+  serviceId?: string;
+  completionPin?: string | null;
+  location?: { latitude: number; longitude: number };
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: PaymentReservationStatus;
+};
+
+function loadPersistedRequest(): PersistedDriverRequest | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_REQUEST_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as PersistedDriverRequest;
+  } catch {
+    return null;
+  }
+}
+
+function savePersistedRequest(data: PersistedDriverRequest | null) {
+  if (!data) {
+    localStorage.removeItem(ACTIVE_REQUEST_KEY);
+    return;
+  }
+  localStorage.setItem(ACTIVE_REQUEST_KEY, JSON.stringify(data));
+}
+
+interface HelperProfile {
+  id: string;
+  name: string;
+  phone?: string;
+  bio?: string;
+  avatarUrl?: string | null;
+  serviceArea?: string;
+  type: string;
+  tier?: string;
+  verificationStatus: string;
+  workStatus: string;
+  acceptedCategories: string[];
+  ratingAverage: number;
+  serviceRadiusKm: number;
+  latitude?: number;
+  longitude?: number;
+}
+
+interface HelperRequest {
+  id: string;
+  category: string;
+  status: string;
+  quoteAmount: number;
+  currency: string;
+  latitude: number;
+  longitude: number;
+  createdAt: string;
+}
+
+interface WalletView {
+  availableCredits: number;
+  reservedCredits: number;
+}
+
+interface WalletLedgerEntry {
+  id: string;
+  entryType: string;
+  amountRsd: number;
+  note?: string;
+  createdAt: string;
+}
+
+function commissionEstimate(amountRsd: number) {
+  if (!Number.isFinite(amountRsd) || amountRsd <= 0) return 0;
+  return Math.max(200, Math.round(amountRsd * 0.15));
+}
+
+function paymentMethodLabel(method: PaymentMethod) {
+  return method === "CARD" ? "Kartica (rezervacija)" : "Gotovina na licu mesta";
+}
+
+function paymentStatusLabel(method: PaymentMethod, status: PaymentReservationStatus) {
+  if (method === "CASH") return "Plaćanje majstoru po završetku";
+  if (status === "authorized") return "Iznos rezervisan";
+  if (status === "captured") return "Naplata potvrđena";
+  if (status === "failed") return "Rezervacija nije uspela";
+  return "Čeka rezervaciju";
+}
+
+function ledgerEntryLabel(entryType: string) {
+  if (entryType === "TOPUP") return "Dopuna";
+  if (entryType === "WELCOME_BONUS") return "Welcome bonus";
+  if (entryType === "RESERVE") return "Rezervacija";
+  if (entryType === "CAPTURE") return "Provizija";
+  if (entryType === "REFUND") return "Povraćaj";
+  if (entryType === "PENALTY") return "Penal";
+  return entryType;
+}
+
+interface ProviderService {
+  id: string;
+  name: string;
+  description?: string;
+  priceRsd: number;
+  active: boolean;
+}
+
+interface ProviderCatalogItem {
+  provider: HelperProfile;
+  services: ProviderService[];
+}
+
+interface SelectedProviderService {
+  provider: HelperProfile;
+  service: ProviderService;
+}
+
+interface QuoteView {
+  amount: number;
+  currency: string;
+  etaMinutes: number;
+  surchargeNote?: string | null;
+  summary?: string;
+}
+
+interface ProviderView {
+  id: string;
+  name: string;
+  avatarUrl?: string | null;
+  rating: number;
+  etaMinutes: number;
+}
+
+interface TrackingView {
+  latitude: number;
+  longitude: number;
+  heading?: number;
+  etaMinutes: number;
+  distanceKm?: number;
+  status: string;
+  updatedAt?: string;
+}
+
+interface OpenRequest {
+  id: string;
+  category: string;
+  quoteAmount: number;
+  etaMinutes?: number;
+  latitude: number;
+  longitude: number;
+}
+
+interface RequestSnapshot {
+  id: string;
+  status: string;
+  etaMinutes: number;
+  completionPin?: string | null;
+  provider?: {
+    id: string;
+    name: string;
+    avatarUrl?: string | null;
+    ratingAverage: number;
+    latitude?: number;
+    longitude?: number;
+  } | null;
+}
+
+function compressAvatarToJpeg(file: File, maxSize = 512, quality = 0.8): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Čitanje slike nije uspelo."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Slika nije ispravna."));
+      img.onload = () => {
+        const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          reject(new Error("Obrada slike nije dostupna."));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function ProfileAvatar({
+  name,
+  avatarUrl,
+  className,
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  className: string;
+}) {
+  const initial = (name.trim().slice(0, 1) || "?").toUpperCase();
+  if (avatarUrl) {
+    return <img className={`${className} ${className}--photo`} src={avatarUrl} alt={name} />;
+  }
+  return <span className={className}>{initial}</span>;
+}
+
+function categoryLabel(jobs: CatalogJob[], value: string) {
+  return jobs.find((item) => item.value === value || item.code === value)?.label ?? value;
+}
+
+function providerRoleLabel(type: string, tier?: string) {
+  if (tier === "PRO_PARTNER" || type === "PROFESSIONAL") return "Majstor";
+  return "Putna pomoć";
+}
+
+function categoryFromServiceName(jobs: CatalogJob[], name: string) {
+  const normalized = name.trim().toLowerCase();
+  if (!normalized) return null;
+  const exact = jobs.find((item) =>
+    item.label.toLowerCase() === normalized
+    || item.hint.toLowerCase() === normalized
+    || item.code.toLowerCase() === normalized
+    || item.value.toLowerCase() === normalized
+  );
+  if (exact) return exact;
+  return jobs.find((item) => {
+    const label = item.label.toLowerCase();
+    const hint = item.hint.toLowerCase();
+    return normalized.includes(label)
+      || label.includes(normalized)
+      || normalized.includes(hint)
+      || (label.length >= 4 && normalized.includes(label.slice(0, 4)));
+  }) ?? null;
+}
+
+function pickOfferServiceForCategory(jobs: CatalogJob[], services: ProviderService[], categoryValue: string) {
+  const selected = jobs.find((item) => item.value === categoryValue || item.code === categoryValue);
+  if (!selected) return null;
+  const matching = services.filter((service) => {
+    if (!service.active) return false;
+    const linked = categoryFromServiceName(jobs, service.name);
+    return linked?.code === selected.code;
+  });
+  return [...matching].sort((left, right) => left.priceRsd - right.priceRsd)[0] ?? null;
+}
+
+function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number) {
+  const R = 6371;
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function etaFromDistanceKm(distanceKm: number, status?: string) {
+  if (status === "ON_SITE") return 0;
+  if (!Number.isFinite(distanceKm) || distanceKm <= 0.05) return 1;
+  return Math.max(1, Math.round((distanceKm / 28) * 60));
+}
+
+function formatDistanceKm(distanceKm: number) {
+  if (distanceKm < 1) return `${Math.round(distanceKm * 1000)} m`;
+  return `${distanceKm.toFixed(1)} km`;
+}
+
+function requestStatusLabel(status: string) {
+  switch (status) {
+    case "ASSIGNED": return "Prihvaćen";
+    case "EN_ROUTE": return "Na putu";
+    case "ON_SITE": return "Na lokaciji";
+    case "COMPLETED": return "Završeno";
+    case "CANCELLED": return "Otkazan";
+    case "MATCHING": return "Traženje";
+    default: return status;
+  }
+}
+
+function jobsForVerticals(jobs: CatalogJob[], verticalCodes: string[]) {
+  if (!verticalCodes.length) return jobs;
+  const allowed = new Set(verticalCodes);
+  return jobs.filter((item) => allowed.has(item.verticalCode));
+}
+
+function CatalogPickList({
+  label,
+  options,
+  selected,
+  onChange,
+  disabled,
+  emptyHint,
+  className,
+}: {
+  label: ReactNode;
+  options: Array<{ code: string; label: string; hint?: string | null }>;
+  selected: string[];
+  onChange: (next: string[]) => void;
+  disabled?: boolean;
+  emptyHint?: string;
+  className?: string;
+}) {
+  const available = options.filter((item) => !selected.includes(item.code));
+  const labelByCode = new Map(options.map((item) => [item.code, item.label]));
+  return (
+    <label className={className ?? "field"}>
+      <span>{label}</span>
+      <select
+        value=""
+        disabled={disabled || available.length === 0}
+        onChange={(event) => {
+          const code = event.target.value;
+          if (!code || selected.includes(code)) return;
+          onChange([...selected, code]);
+        }}
+      >
+        <option value="">
+          {disabled
+            ? "Najpre izaberite delatnost…"
+            : available.length
+              ? "Izaberite…"
+              : "Sve dostupne opcije su već izabrane"}
+        </option>
+        {available.map((item) => (
+          <option key={item.code} value={item.code}>
+            {item.label}{item.hint ? ` — ${item.hint}` : ""}
+          </option>
+        ))}
+      </select>
+      {selected.length > 0 && (
+        <div className="pick-chips">
+          {selected.map((code) => (
+            <button
+              key={code}
+              type="button"
+              className="pick-chip"
+              onClick={() => onChange(selected.filter((item) => item !== code))}
+            >
+              <span>{labelByCode.get(code) ?? code}</span>
+              <em aria-hidden="true">×</em>
+            </button>
+          ))}
+        </div>
+      )}
+      {emptyHint && selected.length === 0 && (
+        <small className="note">{emptyHint}</small>
+      )}
+    </label>
+  );
+}
+
+interface KrecemAppProps {
+  route: "home" | "about" | "cookies" | "login" | "dashboard" | "requests" | "services" | "profile";
+}
+
+export default function KrecemApp({ route }: KrecemAppProps) {
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [mode, setMode] = useState<Mode>("driver");
+  const [screen, setScreen] = useState<DriverScreen>("home");
+  const [homeVerticalCode, setHomeVerticalCode] = useState<string>("");
+  const [category, setCategory] = useState<string>("");
+  const [quote, setQuote] = useState<QuoteView | null>(null);
+  const [requestId, setRequestId] = useState<string | null>(null);
+  const [provider, setProvider] = useState<ProviderView | null>(null);
+  const [tracking, setTracking] = useState<TrackingView | null>(null);
+  const [completionPin, setCompletionPin] = useState<string | null>(null);
+  const [rating, setRating] = useState(0);
+  const [completedAmount, setCompletedAmount] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [waitSeconds, setWaitSeconds] = useState(0);
+  const [location, setLocation] = useState({ latitude: 44.8176, longitude: 20.4633 });
+  const [locationLabel, setLocationLabel] = useState("Beograd · podrazumevana lokacija");
+
+  const [helperProfile, setHelperProfile] = useState<HelperProfile | null>(null);
+  const [helperOnline, setHelperOnline] = useState(false);
+  const [helperScreen, setHelperScreen] = useState<"auth" | "dashboard" | "profile">("auth");
+  const [dashboardTab, setDashboardTab] = useState<HelperDashboardTab>("overview");
+  const [helperAuthMode, setHelperAuthMode] = useState<"login" | "register">("login");
+  const [openRequests, setOpenRequests] = useState<OpenRequest[]>([]);
+  const [helperRequests, setHelperRequests] = useState<HelperRequest[]>([]);
+  const [providerServices, setProviderServices] = useState<ProviderService[]>([]);
+  const [providerCatalog, setProviderCatalog] = useState<ProviderCatalogItem[]>([]);
+  const [selectedProviderService, setSelectedProviderService] = useState<SelectedProviderService | null>(null);
+  const [helperBusyId, setHelperBusyId] = useState<string | null>(null);
+  const [catalogVerticals, setCatalogVerticals] = useState<CatalogVertical[]>(FALLBACK_VERTICALS);
+  const [catalogJobs, setCatalogJobs] = useState<CatalogJob[]>(FALLBACK_CATEGORIES);
+  const [regName, setRegName] = useState("");
+  const [regPhone, setRegPhone] = useState("");
+  const [regRadius, setRegRadius] = useState(15);
+  const [regPassword, setRegPassword] = useState("");
+  const [loginPhone, setLoginPhone] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [profileName, setProfileName] = useState("");
+  const [profileBio, setProfileBio] = useState("");
+  const [profileServiceArea, setProfileServiceArea] = useState("");
+  const [profileRadius, setProfileRadius] = useState(15);
+  const [profileVerticalCodes, setProfileVerticalCodes] = useState<string[]>([]);
+  const [profileCategories, setProfileCategories] = useState<string[]>([]);
+  const [serviceCategory, setServiceCategory] = useState("");
+  const [serviceDescription, setServiceDescription] = useState("");
+  const [servicePrice, setServicePrice] = useState<number | "">("");
+  const [locationSource, setLocationSource] = useState<"gps" | "fallback">("fallback");
+  const [bookedServiceName, setBookedServiceName] = useState("");
+  const [wallet, setWallet] = useState<WalletView | null>(null);
+  const [walletLedger, setWalletLedger] = useState<WalletLedgerEntry[]>([]);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
+  const [paymentStatus, setPaymentStatus] = useState<PaymentReservationStatus>("none");
+  const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
+  const [editingServicePrice, setEditingServicePrice] = useState<number | "">("");
+  const [cookieConsent, setCookieConsent] = useState<CookieConsent | null>(() => loadCookieConsent());
+
+  const socketRef = useRef<Socket | null>(null);
+  const requestIdRef = useRef<string | null>(null);
+  const helperProfileRef = useRef<HelperProfile | null>(null);
+  const sendRequestButtonRef = useRef<HTMLButtonElement | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    helperProfileRef.current = helperProfile;
+  }, [helperProfile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadCatalog() {
+      try {
+        const response = await fetch(`${API_URL}/api/v1/catalog`);
+        if (!response.ok) return;
+        const data = await response.json() as {
+          verticals?: Array<{
+            code: string;
+            label: string;
+            hint?: string | null;
+            jobTypes?: Array<{
+              code: string;
+              label: string;
+              hint?: string | null;
+              legacyValue?: string | null;
+              value?: string;
+              verticalCode: string;
+            }>;
+          }>;
+        };
+        if (cancelled || !data.verticals?.length) return;
+        const verticals = data.verticals.map((item) => ({
+          code: item.code,
+          label: item.label,
+          hint: item.hint,
+        }));
+        const jobs = data.verticals.flatMap((vertical) =>
+          (vertical.jobTypes ?? []).map((job) => ({
+            value: job.value || job.legacyValue || job.code.toLowerCase(),
+            label: job.label,
+            hint: job.hint ?? "",
+            code: job.code,
+            verticalCode: job.verticalCode || vertical.code,
+          }))
+        );
+        if (verticals.length) setCatalogVerticals(verticals);
+        if (jobs.length) setCatalogJobs(jobs);
+      } catch {
+        // Keep fallback catalog when API is unavailable.
+      }
+    }
+    void loadCatalog();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const homeVertical = catalogVerticals.find((item) => item.code === homeVerticalCode) ?? null;
+  const homeJobs = homeVerticalCode
+    ? catalogJobs.filter((item) => item.verticalCode === homeVerticalCode)
+    : [];
+  const profileJobOptions = jobsForVerticals(
+    catalogJobs,
+    profileVerticalCodes.length
+      ? profileVerticalCodes
+      : Array.from(new Set(
+        catalogJobs
+          .filter((job) => profileCategories.includes(job.code))
+          .map((job) => job.verticalCode)
+      ))
+  );
+
+
+  useEffect(() => {
+    const modalOpen = route === "home" && screen === "home" && Boolean(selectedProviderService);
+    if (!modalOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !loading) {
+        setSelectedProviderService(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    const focusTimer = window.setTimeout(() => {
+      sendRequestButtonRef.current?.focus();
+    }, 0);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+      window.clearTimeout(focusTimer);
+    };
+  }, [route, screen, selectedProviderService, loading]);
+
+  useEffect(() => {
+    const seo = ROUTE_SEO[route] ?? ROUTE_SEO.home;
+    const path =
+      route === "home" ? "/"
+        : route === "requests" ? "/dashboard/requests"
+          : route === "services" ? "/dashboard/services"
+            : route === "profile" ? "/dashboard/profile"
+              : route === "dashboard" ? "/dashboard"
+                : `/${route}`;
+    const url = `https://krecem.rs${path}`;
+    document.title = seo.title;
+    const meta = document.querySelector('meta[name="description"]');
+    if (meta) meta.setAttribute("content", seo.description);
+    const ogTitle = document.querySelector('meta[property="og:title"]');
+    if (ogTitle) ogTitle.setAttribute("content", seo.title);
+    const ogDesc = document.querySelector('meta[property="og:description"]');
+    if (ogDesc) ogDesc.setAttribute("content", seo.description);
+    const ogUrl = document.querySelector('meta[property="og:url"]');
+    if (ogUrl) ogUrl.setAttribute("content", url);
+    const canonical = document.querySelector('link[rel="canonical"]');
+    if (canonical) canonical.setAttribute("href", url);
+    const robots = document.querySelector('meta[name="robots"]');
+    if (robots) {
+      robots.setAttribute(
+        "content",
+        ["dashboard", "requests", "services", "profile"].includes(route) ? "noindex, nofollow" : "index, follow"
+      );
+    }
+  }, [route]);
+
+  useEffect(() => {
+    if (route === "home" || route === "about" || route === "cookies") {
+      setMode("driver");
+      if (route === "about" || route === "cookies") return;
+      const persisted = loadPersistedRequest();
+      if (persisted?.requestId && ["waiting", "tracking", "complete"].includes(persisted.screen)) {
+        setRequestId(persisted.requestId);
+        setScreen(persisted.screen);
+        setCompletionPin(persisted.completionPin ?? null);
+        setBookedServiceName(persisted.serviceName ?? "");
+        if (persisted.location) setLocation(persisted.location);
+        if (persisted.providerId && persisted.providerName) {
+          setSelectedProviderService({
+            provider: {
+              id: persisted.providerId,
+              name: persisted.providerName,
+              verificationStatus: "VERIFIED",
+              workStatus: "ONLINE_AVAILABLE",
+              type: "ROADSIDE_HELPER",
+              acceptedCategories: [],
+              ratingAverage: 0,
+              serviceRadiusKm: 15,
+            },
+            service: {
+              id: persisted.serviceId ?? "restored",
+              name: persisted.serviceName ?? "Usluga",
+              priceRsd: persisted.servicePrice ?? 0,
+              active: true,
+            },
+          });
+        }
+        if (persisted.paymentMethod) setPaymentMethod(persisted.paymentMethod);
+        if (persisted.paymentStatus) setPaymentStatus(persisted.paymentStatus);
+        if (persisted.servicePrice) setCompletedAmount(persisted.servicePrice);
+        return;
+      }
+      if (!requestIdRef.current) setScreen("home");
+      return;
+    }
+    setMode("helper");
+    setHelperScreen(route === "login" ? "auth" : "dashboard");
+    setHelperAuthMode("login");
+    setDashboardTab(
+      route === "requests" ? "requests"
+        : route === "services" ? "services"
+          : route === "profile" ? "profile"
+            : "overview"
+    );
+  }, [route]);
+
+  useEffect(() => {
+    requestIdRef.current = requestId;
+  }, [requestId]);
+
+  useEffect(() => {
+    void restoreHelperSession();
+    void refreshProviderCatalog();
+    const persisted = loadPersistedRequest();
+    if (persisted?.requestId && route === "home") {
+      void pollRequest(persisted.requestId);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode !== "driver" || screen !== "home") return;
+    void refreshProviderCatalog(category || undefined);
+  }, [category, mode, screen]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!navigator.geolocation) {
+      setLocationSource("fallback");
+      setLocationLabel("Beograd · ručna / podrazumevana lokacija");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const next = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+        setLocation(next);
+        setLocationSource("gps");
+        setLocationLabel("Tražim adresu…");
+        void reverseGeocodeLabel(next.latitude, next.longitude).then((label) => {
+          if (!cancelled) setLocationLabel(label);
+        });
+      },
+      () => {
+        if (cancelled) return;
+        setLocationSource("fallback");
+        setLocationLabel("Beograd · GPS nije dostupan");
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const socket = io(API_URL, { transports: ["websocket", "polling"] });
+    socketRef.current = socket;
+
+    socket.on("request.accepted", (payload: {
+      requestId: string;
+      providerId: string;
+      providerName: string;
+      providerRating: number;
+      etaMinutes: number;
+      completionPin?: string;
+    }) => {
+      if (payload.requestId !== requestIdRef.current) return;
+      applyAssignment({
+        id: payload.requestId,
+        status: "ASSIGNED",
+        etaMinutes: payload.etaMinutes,
+        completionPin: payload.completionPin,
+        provider: {
+          id: payload.providerId,
+          name: payload.providerName,
+          ratingAverage: payload.providerRating,
+        },
+      });
+      socket.emit("tracking.subscribe", { requestId: payload.requestId });
+    });
+
+    socket.on("tracking.location", (payload: {
+      requestId: string;
+      providerLocation: { latitude: number; longitude: number };
+      heading?: number;
+      etaMinutes: number;
+      distanceKm?: number;
+      status: string;
+      updatedAt?: string;
+    }) => {
+      if (payload.requestId !== requestIdRef.current) return;
+      setTracking({
+        latitude: payload.providerLocation.latitude,
+        longitude: payload.providerLocation.longitude,
+        heading: payload.heading,
+        etaMinutes: payload.etaMinutes,
+        distanceKm: payload.distanceKm,
+        status: payload.status,
+        updatedAt: payload.updatedAt ?? new Date().toISOString(),
+      });
+    });
+
+    socket.on("request.cancelled", (payload: { requestId: string; reason?: string }) => {
+      if (payload.requestId === requestIdRef.current) {
+        toast.error(payload.reason === "MATCHING_TIMEOUT"
+          ? "Nismo pronašli majstora na vreme. Pokušajte ponovo."
+          : payload.reason === "PROVIDER_DECLINED"
+            ? "Majstor nije prihvatio zahtev. Izaberite drugog."
+            : "Zahtev je otkazan.");
+        resetDriver(false);
+        setScreen("home");
+      }
+      if (helperProfileRef.current) {
+        void refreshHelperProfile();
+        void refreshHelperRequests();
+        void refreshOpenRequests();
+      }
+    });
+
+    socket.on("request.completed", (payload: { requestId: string; capturedAmount?: number }) => {
+      if (payload.requestId === requestIdRef.current) {
+        if (typeof payload.capturedAmount === "number") setCompletedAmount(payload.capturedAmount);
+        setScreen("complete");
+        savePersistedRequest(null);
+      }
+      if (helperProfileRef.current) {
+        void refreshHelperProfile();
+        void refreshHelperRequests();
+      }
+    });
+
+    socket.on("request.matching_failed", (payload: { requestId: string }) => {
+      if (payload.requestId !== requestIdRef.current) return;
+      toast.error("Trenutno nema dostupnih majstora za ovaj kvar.");
+    });
+
+    socket.on("request.created", () => {
+      if (helperProfileRef.current?.workStatus === "ONLINE_AVAILABLE") {
+        void refreshOpenRequests();
+      }
+    });
+
+    socket.on("request.offer", (payload: { providerId: string }) => {
+      if (
+        helperProfileRef.current?.workStatus === "ONLINE_AVAILABLE"
+        && payload.providerId === helperProfileRef.current.id
+      ) {
+        void refreshOpenRequests();
+      }
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (screen !== "waiting" || !requestId) return;
+    setWaitSeconds(0);
+    const tick = setInterval(() => setWaitSeconds((value) => value + 1), 1000);
+    const poll = setInterval(() => {
+      void pollRequest(requestId);
+    }, 1500);
+    void pollRequest(requestId);
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+    };
+  }, [screen, requestId]);
+
+  useEffect(() => {
+    if (screen !== "tracking" || !requestId) return;
+    const poll = setInterval(async () => {
+      try {
+        void pollRequest(requestId);
+        const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/location`);
+        if (!res.ok) return;
+        const data = await res.json() as {
+          latitude: number;
+          longitude: number;
+          etaMinutes: number;
+          distanceKm?: number;
+          status: string;
+          updatedAt?: string;
+        };
+        if (data.status === "COMPLETED") {
+          setScreen("complete");
+          savePersistedRequest(null);
+          return;
+        }
+        setTracking((prev) => {
+          if (
+            prev
+            && prev.latitude === data.latitude
+            && prev.longitude === data.longitude
+            && prev.status === data.status
+            && prev.etaMinutes === data.etaMinutes
+          ) {
+            return prev;
+          }
+          return {
+            latitude: data.latitude,
+            longitude: data.longitude,
+            etaMinutes: data.etaMinutes,
+            distanceKm: data.distanceKm,
+            status: data.status,
+            updatedAt: data.updatedAt ?? new Date().toISOString(),
+          };
+        });
+      } catch {
+        // Ignore transient errors
+      }
+    }, 4000);
+    return () => clearInterval(poll);
+  }, [screen, requestId]);
+
+  useEffect(() => {
+    if (mode !== "helper" || !helperOnline) return;
+    void refreshOpenRequests();
+    const poll = setInterval(() => {
+      void refreshOpenRequests();
+    }, 2500);
+    return () => clearInterval(poll);
+  }, [mode, helperOnline]);
+
+  useEffect(() => {
+    if (mode !== "helper" || !helperProfile) return;
+    if (dashboardTab === "profile" || dashboardTab === "overview") {
+      void refreshWallet(helperProfile.id);
+    }
+  }, [mode, helperProfile?.id, dashboardTab]);
+
+  useEffect(() => {
+    if (mode !== "helper" || !helperProfile) return;
+    if (!["EN_ROUTE", "ON_SITE", "ASSIGNED"].includes(helperProfile.workStatus)) return;
+    const activeJob = helperRequests.find((item) =>
+      ["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(item.status)
+    );
+    if (!activeJob || !navigator.geolocation) return;
+
+    const publishLocation = (coords: GeolocationCoordinates) => {
+      const payload = {
+        requestId: activeJob.id,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        heading: coords.heading ?? undefined,
+      };
+      socketRef.current?.emit("tracking.location", payload);
+      void fetch(`${API_URL}/api/v1/providers/${helperProfile.id}/location`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        }),
+      }).catch(() => undefined);
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => publishLocation(pos.coords),
+      () => undefined,
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
+    );
+    const tick = setInterval(() => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => publishLocation(pos.coords),
+        () => undefined,
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }, 8000);
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      clearInterval(tick);
+    };
+  }, [mode, helperProfile?.id, helperProfile?.workStatus, helperRequests]);
+
+  function persistActiveRequest(partial: Partial<PersistedDriverRequest> & { requestId: string; screen: PersistedDriverRequest["screen"] }) {
+    const current = loadPersistedRequest();
+    savePersistedRequest({
+      requestId: partial.requestId,
+      screen: partial.screen,
+      serviceName: partial.serviceName ?? current?.serviceName ?? selectedProviderService?.service.name,
+      servicePrice: partial.servicePrice ?? current?.servicePrice ?? selectedProviderService?.service.priceRsd,
+      providerName: partial.providerName ?? current?.providerName ?? selectedProviderService?.provider.name,
+      providerId: partial.providerId ?? current?.providerId ?? selectedProviderService?.provider.id,
+      serviceId: partial.serviceId ?? current?.serviceId ?? selectedProviderService?.service.id,
+      completionPin: partial.completionPin !== undefined ? partial.completionPin : (current?.completionPin ?? completionPin),
+      location: partial.location ?? current?.location ?? location,
+      paymentMethod: partial.paymentMethod ?? current?.paymentMethod ?? paymentMethod,
+      paymentStatus: partial.paymentStatus ?? current?.paymentStatus ?? paymentStatus,
+    });
+  }
+
+  function applyAssignment(snapshot: RequestSnapshot) {
+    if (!snapshot.provider) return;
+    const providerLat = snapshot.provider.latitude;
+    const providerLng = snapshot.provider.longitude;
+    const distanceKm = providerLat != null && providerLng != null
+      ? Math.round(haversineKm(providerLat, providerLng, location.latitude, location.longitude) * 10) / 10
+      : undefined;
+    const etaMinutes = distanceKm != null
+      ? etaFromDistanceKm(distanceKm, snapshot.status)
+      : snapshot.etaMinutes;
+
+    setProvider({
+      id: snapshot.provider.id,
+      name: snapshot.provider.name,
+      avatarUrl: snapshot.provider.avatarUrl ?? selectedProviderService?.provider.avatarUrl ?? null,
+      rating: snapshot.provider.ratingAverage,
+      etaMinutes,
+    });
+    if (snapshot.completionPin) setCompletionPin(snapshot.completionPin);
+    if (providerLat != null && providerLng != null) {
+      setTracking({
+        latitude: providerLat,
+        longitude: providerLng,
+        etaMinutes,
+        distanceKm,
+        status: snapshot.status,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    setScreen("tracking");
+    persistActiveRequest({
+      requestId: snapshot.id,
+      screen: "tracking",
+      providerName: snapshot.provider.name,
+      providerId: snapshot.provider.id,
+      completionPin: snapshot.completionPin ?? completionPin,
+    });
+    socketRef.current?.emit("tracking.subscribe", { requestId: snapshot.id });
+  }
+
+  async function pollRequest(id: string) {
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests/${id}`);
+      if (!res.ok) return;
+      const data = await res.json() as RequestSnapshot & { quoteAmount?: number; category?: string };
+      if (data.completionPin) setCompletionPin(data.completionPin);
+      if (data.category) setBookedServiceName((current) => current || data.category || "");
+      if (["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(data.status)) {
+        applyAssignment(data);
+      }
+      if (data.status === "CANCELLED") {
+        toast.error("Zahtev je otkazan.");
+        resetDriver(false);
+        setScreen("home");
+      }
+      if (data.status === "COMPLETED") {
+        if (typeof data.quoteAmount === "number") setCompletedAmount(data.quoteAmount);
+        setScreen("complete");
+        savePersistedRequest(null);
+      }
+    } catch {
+      // Keep waiting; next poll retries.
+    }
+  }
+
+  async function refreshOpenRequests() {
+    try {
+      const res = await fetch(`${API_URL}/api/v1/providers/me/offers`, {
+        credentials: "include",
+      });
+      if (!res.ok) return;
+      const data = await res.json() as {
+        offers: Array<{
+          request: OpenRequest;
+        }>;
+      };
+      setOpenRequests(data.offers.map((offer) => offer.request));
+    } catch {
+      // Ignore transient network errors.
+    }
+  }
+
+  async function refreshProviderCatalog(forCategory?: string) {
+    try {
+      const query = forCategory ? `?category=${encodeURIComponent(forCategory)}` : "";
+      const response = await fetch(`${API_URL}/api/v1/providers/catalog${query}`);
+      if (!response.ok) return;
+      const data = await response.json() as { providers: ProviderCatalogItem[] };
+      setProviderCatalog(data.providers);
+    } catch {
+      setProviderCatalog([]);
+    }
+  }
+
+  function resetDriver(_clearError = true) {
+    setQuote(null);
+    setRequestId(null);
+    setProvider(null);
+    setTracking(null);
+    setCompletionPin(null);
+    setRating(0);
+    setCompletedAmount(0);
+    setWaitSeconds(0);
+    setBookedServiceName("");
+    setSelectedProviderService(null);
+    setHomeVerticalCode("");
+    setCategory("");
+    setPaymentMethod("CASH");
+    setPaymentStatus("none");
+    savePersistedRequest(null);
+  }
+
+  async function getQuote() {
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/quotes`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ category, location }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json();
+      setQuote({
+        amount: data.amount,
+        currency: data.currency,
+        etaMinutes: data.etaMinutes,
+        surchargeNote: data.surchargeNote,
+        summary: data.summary,
+      });
+      setScreen("quote");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Greška pri učitavanju cene.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sendRequest() {
+    if (!selectedProviderService || !category) return;
+    const selectedCategory = catalogJobs.find((item) => item.value === category);
+    const amount = selectedProviderService.service.priceRsd;
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          category,
+          location,
+          providerId: selectedProviderService.provider.id,
+          serviceId: selectedProviderService.service.id,
+          paymentMethodId: paymentMethod,
+        }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json();
+      const serviceLabel = selectedCategory?.label ?? selectedProviderService.service.name;
+
+      let nextPaymentStatus: PaymentReservationStatus = paymentMethod === "CASH" ? "none" : "failed";
+      if (paymentMethod === "CARD") {
+        const reserveRes = await fetch(`${API_URL}/api/v1/payments/reservations`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            requestId: data.id,
+            amount,
+            currency: "RSD",
+            paymentMethodId: "card-hold",
+          }),
+        });
+        nextPaymentStatus = reserveRes.ok ? "authorized" : "failed";
+        if (!reserveRes.ok) {
+          toast.error("Zahtev je poslat, ali rezervacija kartice nije uspela. Možete platiti gotovinom na licu mesta.");
+        }
+      }
+
+      setPaymentStatus(nextPaymentStatus);
+      setRequestId(data.id);
+      setBookedServiceName(serviceLabel);
+      setCompletedAmount(amount);
+      setSelectedProviderService(null);
+      setScreen("waiting");
+      persistActiveRequest({
+        requestId: data.id,
+        screen: "waiting",
+        serviceName: serviceLabel,
+        servicePrice: amount,
+        providerName: selectedProviderService.provider.name,
+        providerId: selectedProviderService.provider.id,
+        serviceId: selectedProviderService.service.id,
+        location,
+        paymentMethod,
+        paymentStatus: nextPaymentStatus,
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Greška pri slanju zahteva.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function declineAsHelper(id: string) {
+    if (!helperProfile) return;
+    setHelperBusyId(id);
+    try {
+      const response = await fetch(`${API_URL}/api/v1/requests/${id}/decline`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ providerId: helperProfile.id }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setOpenRequests((list) => list.filter((item) => item.id !== id));
+      toast.success("Zahtev je odbijen.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Odbijanje zahteva nije uspelo.");
+    } finally {
+      setHelperBusyId(null);
+    }
+  }
+
+  async function cancelRequest() {
+    if (!requestId) {
+      resetDriver();
+      setScreen("home");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/cancel`, { method: "POST" });
+      if (!res.ok) throw new Error(await readError(res));
+      resetDriver();
+      setScreen("home");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Otkazivanje nije uspelo. Zahtev je možda već u toku.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function completeRequest() {
+    if (!requestId || !completionPin) return;
+    if (rating < 1 || rating > 5) {
+      toast.error("Izaberite ocenu od 1 do 5 pre potvrde završetka.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/complete`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pin: completionPin, rating, comment: "" }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json();
+      setCompletedAmount(data.capturedAmount ?? selectedProviderService?.service.priceRsd ?? completedAmount);
+      const nextPayStatus: PaymentReservationStatus = paymentMethod === "CARD" && paymentStatus === "authorized"
+        ? "captured"
+        : paymentStatus;
+      setPaymentStatus(nextPayStatus);
+      setScreen("complete");
+      persistActiveRequest({
+        requestId,
+        screen: "complete",
+        paymentMethod,
+        paymentStatus: nextPayStatus,
+        completionPin,
+      });
+      toast.success(`Usluga završena. Ocena ${rating}/5 je sačuvana.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Greška pri završetku.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function persistHelper(profile: HelperProfile) {
+    setHelperProfile(profile);
+    setProfileName(profile.name);
+    setProfileBio(profile.bio ?? "");
+    setProfileServiceArea(profile.serviceArea ?? "");
+    setProfileRadius(profile.serviceRadiusKm);
+    setProfileCategories(profile.acceptedCategories);
+    const verticalsFromSkills = Array.from(new Set(
+      catalogJobs
+        .filter((job) => profile.acceptedCategories.includes(job.code))
+        .map((job) => job.verticalCode)
+    ));
+    setProfileVerticalCodes(verticalsFromSkills.length ? verticalsFromSkills : ["ROADSIDE"]);
+  }
+
+  async function restoreHelperSession() {
+    const onHelperRoute = route !== "home" && route !== "about" && route !== "cookies";
+    try {
+      const profileResponse = await fetch(`${API_URL}/api/v1/providers/me`, {
+        credentials: "include",
+      });
+      if (!profileResponse.ok) throw new Error("Sesija je istekla.");
+      const profile = await profileResponse.json() as HelperProfile;
+      persistHelper(profile);
+      setHelperOnline(profile.workStatus === "ONLINE_AVAILABLE");
+      await Promise.all([
+        refreshHelperRequests(),
+        refreshProviderServices(),
+        refreshWallet(profile.id),
+      ]);
+      if (route === "home") {
+        navigate(profile.acceptedCategories.length === 0 ? "/dashboard/profile" : "/dashboard", { replace: true });
+        return;
+      }
+      if (onHelperRoute && route !== "login") {
+        setHelperScreen("dashboard");
+      }
+    } catch {
+      setHelperProfile(null);
+      setHelperScreen("auth");
+      if (route !== "home" && route !== "about" && route !== "cookies" && route !== "login") {
+        navigate("/login", { replace: true });
+      }
+    }
+  }
+
+  async function refreshHelperProfile() {
+    try {
+      const response = await fetch(`${API_URL}/api/v1/providers/me`, {
+        credentials: "include",
+      });
+      if (!response.ok) return;
+      const profile = await response.json() as HelperProfile;
+      persistHelper(profile);
+      setHelperOnline(profile.workStatus === "ONLINE_AVAILABLE");
+    } catch {
+      // Keep the current dashboard state when a refresh fails.
+    }
+  }
+
+  async function refreshHelperRequests() {
+    const response = await fetch(`${API_URL}/api/v1/providers/me/requests`, {
+      credentials: "include",
+    });
+    if (!response.ok) return;
+    const data = await response.json() as { requests: HelperRequest[] };
+    setHelperRequests(data.requests);
+  }
+
+  async function syncProfileCategoriesFromServices(services: ProviderService[]) {
+    const codesFromServices = services
+      .filter((service) => service.active)
+      .map((service) => categoryFromServiceName(catalogJobs, service.name)?.code)
+      .filter((code): code is string => Boolean(code));
+    if (codesFromServices.length === 0) return;
+
+    let currentCategories = helperProfileRef.current?.acceptedCategories ?? [];
+    try {
+      const meResponse = await fetch(`${API_URL}/api/v1/providers/me`, { credentials: "include" });
+      if (meResponse.ok) {
+        const me = await meResponse.json() as HelperProfile;
+        currentCategories = me.acceptedCategories ?? currentCategories;
+      }
+    } catch {
+      // Keep local categories if profile refresh fails.
+    }
+
+    const missing = codesFromServices.filter((code) => !currentCategories.includes(code));
+    if (missing.length === 0) return;
+
+    const merged = Array.from(new Set([...currentCategories, ...codesFromServices]));
+    const response = await fetch(`${API_URL}/api/v1/providers/me`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ categories: merged }),
+    });
+    if (!response.ok) return;
+    const updated = await response.json() as HelperProfile;
+    persistHelper(updated);
+  }
+
+  async function refreshProviderServices() {
+    const response = await fetch(`${API_URL}/api/v1/providers/me/services`, {
+      credentials: "include",
+    });
+    if (!response.ok) return;
+    const data = await response.json() as { services: ProviderService[] };
+    setProviderServices(data.services);
+    await syncProfileCategoriesFromServices(data.services);
+  }
+
+  async function refreshWallet(providerId?: string) {
+    const id = providerId ?? helperProfile?.id;
+    if (!id) return;
+    try {
+      const response = await fetch(`${API_URL}/api/v1/wallet/${id}`, {
+        credentials: "include",
+      });
+      if (!response.ok) return;
+      const data = await response.json() as WalletView;
+      setWallet({
+        availableCredits: data.availableCredits,
+        reservedCredits: data.reservedCredits,
+      });
+      const ledgerResponse = await fetch(`${API_URL}/api/v1/wallet/${id}/ledger`, {
+        credentials: "include",
+      });
+      if (ledgerResponse.ok) {
+        const ledgerData = await ledgerResponse.json() as { entries?: WalletLedgerEntry[] };
+        const entries = ledgerData.entries ?? [];
+        setWalletLedger(entries.slice(-5).reverse());
+      }
+    } catch {
+      // Keep last known wallet snapshot.
+    }
+  }
+
+  async function topupWallet(amountRsd = 5000) {
+    if (!helperProfile) return;
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_URL}/api/v1/wallet/topup`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          providerId: helperProfile.id,
+          amountRsd,
+          idempotencyKey: `topup-${helperProfile.id}-${Date.now()}`,
+          note: "Ručna dopuna kredita",
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      await refreshWallet(helperProfile.id);
+      toast.success(`Novčanik je dopunjen sa ${amountRsd.toLocaleString("sr-RS")} RSD.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Dopuna kredita nije uspela.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function updateServicePrice(service: ProviderService, nextPrice: number) {
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) {
+      toast.error("Unesite ispravnu cenu usluge.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const response = await fetch(`${API_URL}/api/v1/providers/me/services/${service.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ priceRsd: nextPrice }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setEditingServiceId(null);
+      setEditingServicePrice("");
+      await refreshProviderServices();
+      toast.success(`Cena za „${service.name}“ je ažurirana.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Izmena cene nije uspela.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function registerHelper() {
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/providers/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          name: regName.trim(),
+          phone: regPhone.trim(),
+          type: "ROADSIDE_HELPER",
+          latitude: location.latitude,
+          longitude: location.longitude,
+          serviceRadiusKm: regRadius,
+          password: regPassword,
+        }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json();
+      persistHelper(data);
+      setHelperScreen("dashboard");
+      setHelperOnline(false);
+      await Promise.all([
+        refreshHelperRequests(),
+        refreshProviderServices(),
+        refreshWallet(data.id),
+      ]);
+      toast.success("Nalog je kreiran. Izaberite delatnosti i poslove na profilu.");
+      navigate("/dashboard/profile");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Registracija nije uspela.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function loginHelper() {
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/providers/session`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ phone: loginPhone.trim(), password: loginPassword }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json();
+      persistHelper(data.provider);
+      setHelperScreen("dashboard");
+      setHelperOnline(data.provider.workStatus === "ONLINE_AVAILABLE");
+      await Promise.all([
+        refreshHelperRequests(),
+        refreshProviderServices(),
+        refreshWallet(data.provider.id),
+      ]);
+      toast.success("Uspešna prijava.");
+      navigate(data.provider.acceptedCategories?.length ? "/dashboard" : "/dashboard/profile");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Prijava nije uspela.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function saveHelperProfile() {
+    if (profileVerticalCodes.length === 0) {
+      toast.error("Izaberite bar jednu delatnost na profilu.");
+      return;
+    }
+    if (profileCategories.length === 0) {
+      toast.error("Izaberite bar jedan posao na profilu.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/providers/me`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          name: profileName.trim(),
+          bio: profileBio.trim(),
+          serviceArea: profileServiceArea.trim(),
+          serviceRadiusKm: profileRadius,
+          verticalCodes: profileVerticalCodes,
+          categories: profileCategories,
+        }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const profile = await res.json() as HelperProfile;
+      persistHelper(profile);
+      await refreshWallet(profile.id);
+      toast.success("Profil je sačuvan.");
+      navigate("/dashboard/profile");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Čuvanje profila nije uspelo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function uploadHelperAvatar(file: File) {
+    if (!helperProfile) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Izaberite sliku (JPG, PNG ili WebP).");
+      return;
+    }
+    setLoading(true);
+    try {
+      const avatarUrl = await compressAvatarToJpeg(file);
+      if (avatarUrl.length > 480_000) {
+        throw new Error("Slika je prevelika. Probajte manju fotografiju.");
+      }
+      const res = await fetch(`${API_URL}/api/v1/providers/me`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ avatarUrl }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const profile = await res.json() as HelperProfile;
+      persistHelper({ ...profile, avatarUrl: profile.avatarUrl ?? avatarUrl });
+      toast.success("Profilna slika je sačuvana.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Upload slike nije uspeo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function removeHelperAvatar() {
+    if (!helperProfile?.avatarUrl) return;
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/providers/me`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ avatarUrl: null }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const profile = await res.json() as HelperProfile;
+      persistHelper(profile);
+      toast.success("Profilna slika je uklonjena.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Uklanjanje slike nije uspelo.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function addProviderService() {
+      const selectedService = catalogJobs.find((item) => item.value === serviceCategory);
+      const priceValue = typeof servicePrice === "number" ? servicePrice : Number(servicePrice);
+      if (!selectedService || !serviceDescription.trim() || !Number.isFinite(priceValue) || priceValue <= 0) return;
+      const alreadyOffered = providerServices.some((service) => {
+        if (!service.active) return false;
+        return categoryFromServiceName(catalogJobs, service.name)?.code === selectedService.code;
+      });
+      if (alreadyOffered) {
+        toast.error(`Već imate aktivnu uslugu za „${selectedService.label}“. Izmenite postojeću ili je deaktivirajte.`);
+        return;
+      }
+      if (!profileCategories.includes(selectedService.code) && !(helperProfile?.acceptedCategories.includes(selectedService.code))) {
+        toast.error(`Prvo označite veštinu „${selectedService.label}“ na profilu, pa objavite uslugu sa cenom.`);
+        return;
+      }
+      setLoading(true);
+      try {
+        const response = await fetch(`${API_URL}/api/v1/providers/me/services`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            name: selectedService.label,
+            description: serviceDescription.trim(),
+            priceRsd: priceValue,
+            jobTypeCode: selectedService.code,
+          }),
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        setServiceCategory("");
+        setServiceDescription("");
+        setServicePrice("");
+        await refreshProviderServices();
+        toast.success(`Usluga „${selectedService.label}“ je objavljena po ceni ${priceValue.toLocaleString("sr-RS")} RSD.`);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Dodavanje usluge nije uspelo.");
+      } finally {
+        setLoading(false);
+      }
+  }
+
+  async function toggleProviderService(service: ProviderService) {
+      try {
+        const response = await fetch(`${API_URL}/api/v1/providers/me/services/${service.id}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ active: !service.active }),
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        await refreshProviderServices();
+        toast.success(service.active ? `„${service.name}“ je deaktivirana.` : `„${service.name}“ je aktivirana.`);
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Promena usluge nije uspela.");
+      }
+  }
+
+  async function deleteProviderService(serviceId: string) {
+      try {
+        const response = await fetch(`${API_URL}/api/v1/providers/me/services/${serviceId}`, {
+          method: "DELETE",
+          credentials: "include",
+        });
+        if (!response.ok) throw new Error(await readError(response));
+        await refreshProviderServices();
+        toast.success("Usluga je obrisana.");
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : "Brisanje usluge nije uspelo.");
+    }
+  }
+
+  async function toggleHelperOnline() {
+    if (!helperProfile) return;
+    if (!["OFFLINE", "ONLINE_AVAILABLE"].includes(helperProfile.workStatus)) return;
+    const next = helperOnline ? "OFFLINE" : "ONLINE_AVAILABLE";
+
+    if (next === "ONLINE_AVAILABLE" && helperProfile.acceptedCategories.length === 0) {
+      toast.error("Prvo dopunite profil sa bar jednom veštinom.");
+      navigate("/dashboard/profile");
+      return;
+    }
+
+    if (next === "ONLINE_AVAILABLE") {
+      await fetch(`${API_URL}/api/v1/providers/${helperProfile.id}/location`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify(location),
+      });
+    }
+
+    const res = await fetch(`${API_URL}/api/v1/providers/${helperProfile.id}/status`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ status: next }),
+    });
+    if (!res.ok) {
+      if (res.status === 404) {
+        logoutHelper();
+        toast.error("Sačuvani nalog više ne postoji na serveru (npr. posle restarta). Registrujte se ponovo.");
+        return;
+      }
+      toast.error(await readError(res));
+      return;
+    }
+    const updated = await res.json();
+    const profile = {
+      ...helperProfile,
+      workStatus: updated.workStatus,
+      verificationStatus: updated.verificationStatus ?? helperProfile.verificationStatus,
+    };
+    persistHelper(profile);
+    setHelperOnline(next === "ONLINE_AVAILABLE");
+    if (next === "ONLINE_AVAILABLE") void refreshOpenRequests();
+    toast.success(next === "ONLINE_AVAILABLE" ? "Sada ste dostupni za nove zahteve." : "Status: nedostupan.");
+  }
+
+  async function acceptAsHelper(id: string) {
+    if (!helperProfile) return;
+    setHelperBusyId(id);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests/${id}/accept`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ providerId: helperProfile.id }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      setOpenRequests((list) => list.filter((item) => item.id !== id));
+      persistHelper({ ...helperProfile, workStatus: "EN_ROUTE" });
+      setHelperOnline(false);
+      await refreshHelperRequests();
+
+      const publish = (coords: { latitude: number; longitude: number; heading?: number | null }) => {
+        socketRef.current?.emit("tracking.location", {
+          requestId: id,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          heading: coords.heading ?? undefined,
+        });
+        void fetch(`${API_URL}/api/v1/providers/${helperProfile.id}/location`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+          }),
+        }).catch(() => undefined);
+      };
+
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          (pos) => publish(pos.coords),
+          () => publish(location),
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      } else {
+        publish(location);
+      }
+
+      void fetch(`${API_URL}/api/v1/requests/${id}/en-route`, { method: "POST" }).catch(() => undefined);
+      toast.success("Zahtev je prihvaćen. Lokacija se šalje vozaču uživo.");
+      navigate("/dashboard/requests");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Prihvatanje nije uspelo.");
+    } finally {
+      setHelperBusyId(null);
+    }
+  }
+
+  async function selfCompleteRequest(id: string) {
+    setHelperBusyId(id);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests/${id}/provider-complete`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      await refreshHelperRequests();
+      await refreshHelperProfile();
+      toast.success("Posao je označen kao završen. Ponovo ste dostupni.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Završetak nije uspeo.");
+    } finally {
+      setHelperBusyId(null);
+    }
+  }
+
+  async function logoutHelper() {
+    await fetch(`${API_URL}/api/v1/providers/session`, {
+      method: "DELETE",
+      credentials: "include",
+    }).catch(() => undefined);
+    setHelperProfile(null);
+    setHelperOnline(false);
+    setHelperScreen("auth");
+    setOpenRequests([]);
+    setHelperRequests([]);
+    setWallet(null);
+    navigate("/login", { replace: true });
+  }
+
+  const selected = homeJobs.find((item) => item.value === category || item.code === category);
+  const qualifiedProviders = selected
+    ? providerCatalog
+      .map((item) => {
+        const hasSkill = item.provider.acceptedCategories.includes(selected.code);
+        const service = pickOfferServiceForCategory(catalogJobs, item.services, selected.value);
+        // Show only when majstor is qualified AND has a priced service for THIS category.
+        if (!hasSkill || !service) return null;
+        return { provider: item.provider, service };
+      })
+      .filter((item): item is SelectedProviderService => item !== null)
+      .sort((left, right) => {
+        const leftDistance = left.provider.latitude != null && left.provider.longitude != null
+          ? haversineKm(location.latitude, location.longitude, left.provider.latitude, left.provider.longitude)
+          : Number.POSITIVE_INFINITY;
+        const rightDistance = right.provider.latitude != null && right.provider.longitude != null
+          ? haversineKm(location.latitude, location.longitude, right.provider.latitude, right.provider.longitude)
+          : Number.POSITIVE_INFINITY;
+        return leftDistance - rightDistance;
+      })
+    : [];
+
+  const selectedOfferDistanceKm = selectedProviderService?.provider.latitude != null
+    && selectedProviderService.provider.longitude != null
+    ? haversineKm(
+      location.latitude,
+      location.longitude,
+      selectedProviderService.provider.latitude,
+      selectedProviderService.provider.longitude
+    )
+    : null;
+  const selectedOfferEtaMinutes = selectedOfferDistanceKm != null
+    ? etaFromDistanceKm(selectedOfferDistanceKm)
+    : null;
+
+  function goHome() {
+    if (helperProfile && route !== "home") {
+      navigate("/dashboard");
+      return;
+    }
+    if (requestId && (screen === "waiting" || screen === "tracking" || screen === "complete")) {
+      navigate("/");
+      return;
+    }
+    navigate("/");
+  }
+
+  const activeServiceLabel = bookedServiceName || selected?.label || selectedProviderService?.service.name || "Usluga";
+  const needsSkillsSetup = Boolean(helperProfile && helperProfile.acceptedCategories.length === 0);
+  const needsHelperSetup = helperProfile
+    ? providerServices.filter((item) => item.active).length === 0
+    : false;
+  const skillsMissingService = helperProfile
+    ? helperProfile.acceptedCategories.filter((code) =>
+      !providerServices.some((service) =>
+        service.active && categoryFromServiceName(catalogJobs, service.name)?.code === code
+      )
+    )
+    : [];
+  const missingServiceLabels = skillsMissingService
+    .map((code) => catalogJobs.find((item) => item.code === code)?.label ?? code)
+    .filter(Boolean);
+  const loggedInAsMaster = Boolean(helperProfile);
+  const liveEta = tracking?.etaMinutes
+    ?? (tracking
+      ? etaFromDistanceKm(
+          tracking.distanceKm
+            ?? haversineKm(tracking.latitude, tracking.longitude, location.latitude, location.longitude),
+          tracking.status
+        )
+      : provider?.etaMinutes);
+  const liveDistanceKm = tracking?.distanceKm
+    ?? (tracking
+      ? Math.round(haversineKm(tracking.latitude, tracking.longitude, location.latitude, location.longitude) * 10) / 10
+      : undefined);
+
+  return (
+    <div className={`app app--${mode}`}>
+      <header className="topbar">
+        <button className="brand" onClick={goHome} aria-label="Krećem početna">
+          <img className="brand-logo" src="/logo.webp" alt="Krećem" width={58} height={56} />
+        </button>
+
+        <nav className="top-nav" aria-label="Glavna navigacija">
+          {!loggedInAsMaster && (
+            <button
+              className={route === "home" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+              onClick={goHome}
+            >
+              {requestId && route === "home" && screen !== "home" ? "Moj zahtev" : "Početna"}
+            </button>
+          )}
+          <button
+            className={route === "about" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+            onClick={() => navigate("/about")}
+          >
+            O nama
+          </button>
+          <button
+            className={route === "login" || (loggedInAsMaster && route !== "about" && route !== "cookies") ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+            onClick={() => navigate(helperProfile ? "/dashboard" : "/login")}
+          >
+            {helperProfile ? "Dashboard" : "Za majstore"}
+          </button>
+        </nav>
+
+        <div className="topbar-trust">
+          <span className="trust-dot" />
+          Dostupno 24/7
+        </div>
+      </header>
+
+      {route === "home" && mode === "driver" && screen === "home" && (
+        <section className="home-hero home-hero--driver">
+          <div className="hero-orb hero-orb--one" />
+          <div className="hero-orb hero-orb--two" />
+          <div className="hero-grid">
+            <div className="hero-copy">
+              <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
+              <span className="eyebrow"><span>●</span> Pomoć kad treba</span>
+              <h1>Mirna glava.<br /><em>Brza pomoć.</em></h1>
+              <p className="hero-lead">
+                Izaberite delatnost i posao, vidite kvalifikovane majstore u okolini i pošaljite zahtev.
+                Cena je poznata unapred.
+              </p>
+              <div className="hero-proof">
+                <div><strong>1</strong><span>delatnost</span></div>
+                <div><strong>2</strong><span>posao</span></div>
+                <div><strong>3</strong><span>majstor</span></div>
+              </div>
+            </div>
+
+            <div className="quick-request" id="request-panel">
+              <div className="quick-request__head">
+                <div>
+                  <span className="form-kicker">Vaša lokacija</span>
+                  <strong>{locationLabel}</strong>
+                </div>
+                <span className={locationSource === "gps" ? "location-badge" : "location-badge location-badge--muted"}>
+                  {locationSource === "gps" ? "GPS" : "Podrazumevano"}
+                </span>
+              </div>
+
+              {!homeVertical && (
+                <>
+                  <p className="quick-request__title">Šta vam treba?</p>
+                  <div className="category-grid category-grid--verticals">
+                    {catalogVerticals.map((vertical) => (
+                      <button
+                        key={vertical.code}
+                        className="cat"
+                        onClick={() => {
+                          setHomeVerticalCode(vertical.code);
+                          setCategory("");
+                          setSelectedProviderService(null);
+                        }}
+                      >
+                        <span className="cat__icon">{vertical.label.slice(0, 1)}</span>
+                        <span>
+                          <strong>{vertical.label}</strong>
+                          <small>{vertical.hint}</small>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {homeVertical && (
+                <>
+                  <div className="home-step-bar">
+                    <button
+                      type="button"
+                      className="linkish"
+                      onClick={() => {
+                        setHomeVerticalCode("");
+                        setCategory("");
+                        setSelectedProviderService(null);
+                      }}
+                    >
+                      ← Sve delatnosti
+                    </button>
+                    <span className="home-step-bar__current">{homeVertical.label}</span>
+                  </div>
+                  <p className="quick-request__title">Koji posao vam treba?</p>
+                  <div className="category-grid">
+                    {homeJobs.map((item) => (
+                      <button
+                        key={item.value}
+                        className={category === item.value || category === item.code ? "cat cat--active" : "cat"}
+                        onClick={() => {
+                          setCategory(item.value);
+                          setSelectedProviderService(null);
+                        }}
+                      >
+                        <span className="cat__icon">{item.label.slice(0, 1)}</span>
+                        <span>
+                          <strong>{item.label}</strong>
+                          <small>{item.hint}</small>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+
+              {selected && (
+                <div className="provider-picker">
+                  <p className="provider-picker__title">
+                    Dostupni majstori za {selected.label}
+                  </p>
+                  {qualifiedProviders.length === 0 && (
+                    <p className="empty-state">
+                      Trenutno nema dostupnih majstora kvalifikovanih za ovaj posao.
+                    </p>
+                  )}
+                  {qualifiedProviders.map(({ provider, service }) => {
+                    const distanceKm = provider.latitude != null && provider.longitude != null
+                      ? haversineKm(location.latitude, location.longitude, provider.latitude, provider.longitude)
+                      : null;
+                    return (
+                      <button
+                        key={provider.id}
+                        className="provider-choice"
+                        onClick={() => setSelectedProviderService({ provider, service })}
+                      >
+                        <ProfileAvatar
+                          name={provider.name}
+                          avatarUrl={provider.avatarUrl}
+                          className="provider-choice__avatar"
+                        />
+                        <span>
+                          <strong>{provider.name}</strong>
+                          <small>
+                            {providerRoleLabel(provider.type, provider.tier)}
+                            {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
+                            {distanceKm != null ? ` · ${formatDistanceKm(distanceKm)}` : ""}
+                            {" · ★ "}
+                            {provider.ratingAverage.toFixed(1)}
+                          </small>
+                        </span>
+                        <b>{service.priceRsd.toLocaleString("sr-RS")} RSD</b>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="secure-note">Majstor mora da prihvati zahtev pre nego što krene ka vama.</p>
+            </div>
+          </div>
+          <div className="trust-strip">
+            <span>Jednostavno</span>
+            <i />
+            <span>Provereno</span>
+            <i />
+            <span>Transparentno</span>
+            <i />
+            <span>Na licu mesta</span>
+          </div>
+        </section>
+      )}
+
+      {route === "home" && selectedProviderService && screen === "home" && (
+        <div
+          className="request-modal-backdrop"
+          role="presentation"
+          onClick={() => !loading && setSelectedProviderService(null)}
+        >
+          <div
+            className="request-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="request-modal-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="request-modal__head">
+              <div className="request-modal__identity">
+                <ProfileAvatar
+                  name={selectedProviderService.provider.name}
+                  avatarUrl={selectedProviderService.provider.avatarUrl}
+                  className="request-modal__avatar"
+                />
+                <div>
+                  <span className="form-kicker">Potvrda zahteva</span>
+                  <h2 id="request-modal-title">{selectedProviderService.provider.name}</h2>
+                  <p>
+                    {providerRoleLabel(selectedProviderService.provider.type, selectedProviderService.provider.tier)}
+                    {selectedProviderService.provider.serviceArea ? ` · ${selectedProviderService.provider.serviceArea}` : ""}
+                    {" · ★ "}
+                    {selectedProviderService.provider.ratingAverage.toFixed(1)}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="request-modal__stats">
+              <article>
+                <span>Usluga</span>
+                <strong>{selectedProviderService.service.name}</strong>
+              </article>
+              <article>
+                <span>Cena</span>
+                <strong>{selectedProviderService.service.priceRsd.toLocaleString("sr-RS")} RSD</strong>
+              </article>
+              <article>
+                <span>Udaljenost</span>
+                <strong>{selectedOfferDistanceKm != null ? formatDistanceKm(selectedOfferDistanceKm) : "—"}</strong>
+              </article>
+              <article>
+                <span>Procena dolaska</span>
+                <strong>{selectedOfferEtaMinutes != null ? `${selectedOfferEtaMinutes} min` : "—"}</strong>
+              </article>
+            </div>
+
+            {selectedProviderService.service.description && (
+              <p className="request-modal__note">{selectedProviderService.service.description}</p>
+            )}
+
+            <div className="payment-method">
+              <span className="form-kicker">Način plaćanja</span>
+              <div className="payment-method__options">
+                <button
+                  type="button"
+                  className={paymentMethod === "CASH" ? "payment-option payment-option--active" : "payment-option"}
+                  onClick={() => setPaymentMethod("CASH")}
+                >
+                  <strong>Gotovina</strong>
+                  <small>Na licu mesta po završetku</small>
+                </button>
+                <button
+                  type="button"
+                  className={paymentMethod === "CARD" ? "payment-option payment-option--active" : "payment-option"}
+                  onClick={() => setPaymentMethod("CARD")}
+                >
+                  <strong>Kartica</strong>
+                  <small>Rezervacija iznosa odmah</small>
+                </button>
+              </div>
+            </div>
+
+            <div className="request-modal__actions">
+              <button
+                className="btn btn--ghost btn--block"
+                onClick={() => setSelectedProviderService(null)}
+                disabled={loading}
+              >
+                Nazad
+              </button>
+              <button
+                ref={sendRequestButtonRef}
+                className="btn btn--primary btn--block"
+                onClick={() => void sendRequest()}
+                disabled={loading}
+              >
+                {loading ? "Šaljem zahtev..." : "Pošalji zahtev"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mode === "helper" && helperScreen === "auth" && (
+        <section className="home-hero home-hero--helper">
+          <div className="hero-orb hero-orb--one" />
+          <div className="hero-orb hero-orb--two" />
+          <div className="hero-grid hero-grid--helper">
+            <div className="hero-copy">
+              <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
+              <span className="eyebrow"><span>●</span> Za majstore i putnu pomoć</span>
+              <h1>Vaš zanat.<br /><em>Vaša zona.</em></h1>
+              <p className="hero-lead">
+                Otvorite nalog, objavite usluge i prihvatajte zahteve u svom radijusu — kada vama odgovara.
+              </p>
+              <div className="hero-proof">
+                <div><strong>1</strong><span>profil</span></div>
+                <div><strong>2</strong><span>usluge</span></div>
+                <div><strong>3</strong><span>zahtevi</span></div>
+              </div>
+            </div>
+
+            <div className="auth-panel">
+              <div className="auth-panel__head">
+                <span className="form-kicker">Nalog majstora</span>
+                <h2>{helperAuthMode === "login" ? "Prijavite se" : "Kreirajte nalog"}</h2>
+                <p>
+                  {helperAuthMode === "login"
+                    ? "Unesite telefon i lozinku da otvorite dashboard."
+                    : "Posle registracije birate delatnosti i objavljujete cene."}
+                </p>
+              </div>
+
+              <div className="auth-tabs">
+                <button
+                  className={helperAuthMode === "login" ? "auth-tab auth-tab--active" : "auth-tab"}
+                  onClick={() => setHelperAuthMode("login")}
+                >
+                  Prijava
+                </button>
+                <button
+                  className={helperAuthMode === "register" ? "auth-tab auth-tab--active" : "auth-tab"}
+                  onClick={() => setHelperAuthMode("register")}
+                >
+                  Registracija
+                </button>
+              </div>
+
+              {helperAuthMode === "login" && (
+                <div className="auth-panel__form">
+                  <label className="field">
+                    <span>Telefon</span>
+                    <input
+                      value={loginPhone}
+                      onChange={(e) => setLoginPhone(e.target.value)}
+                      placeholder="06x xxx xxxx"
+                      inputMode="tel"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Lozinka</span>
+                    <input
+                      type="password"
+                      value={loginPassword}
+                      onChange={(e) => setLoginPassword(e.target.value)}
+                      placeholder="Minimum 8 karaktera"
+                    />
+                  </label>
+                  <button
+                    className="btn btn--primary btn--block"
+                    onClick={loginHelper}
+                    disabled={loading || loginPhone.trim().length < 8 || loginPassword.length < 8}
+                  >
+                    {loading ? "Prijavljujem..." : "Prijavi se"}
+                  </button>
+                </div>
+              )}
+
+              {helperAuthMode === "register" && (
+                <div className="auth-panel__form">
+                  <label className="field">
+                    <span>Ime / naziv</span>
+                    <input
+                      value={regName}
+                      onChange={(e) => setRegName(e.target.value)}
+                      placeholder="npr. Marko Pomoć"
+                      maxLength={80}
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Telefon</span>
+                    <input
+                      value={regPhone}
+                      onChange={(e) => setRegPhone(e.target.value)}
+                      placeholder="06x xxx xxxx"
+                      inputMode="tel"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Lozinka</span>
+                    <input
+                      type="password"
+                      value={regPassword}
+                      onChange={(e) => setRegPassword(e.target.value)}
+                      placeholder="Minimum 8 karaktera"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Radijus usluge (km)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={regRadius}
+                      onChange={(e) => setRegRadius(Number(e.target.value) || 15)}
+                    />
+                  </label>
+                  <p className="note">
+                    Lokacija: {locationLabel}. Delatnosti i poslove birate posle registracije na profilu.
+                  </p>
+                  <button
+                    className="btn btn--primary btn--block"
+                    onClick={registerHelper}
+                    disabled={loading || regName.trim().length < 2 || regPhone.trim().length < 8 || regPassword.length < 8}
+                  >
+                    {loading ? "Kreiram nalog..." : "Registruj se kao majstor"}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {route === "about" && (
+        <section className="about-page">
+          <div className="hero-orb hero-orb--one" />
+          <div className="hero-orb hero-orb--two" />
+
+          <header className="about-hero">
+            <img className="about-logo" src="/logo.webp" alt="Krećem" width={152} height={148} />
+            <span className="eyebrow"><span>●</span> O projektu</span>
+            <h1>Pomoć koja kreće</h1>
+            <p className="hero-lead">
+              Digitalna platforma za pomoć na putu: povezuje vozače u kvaru sa majstorima,
+              sa cenom unapred, praćenjem dolaska uživo i jasnim završetkom posla.
+            </p>
+          </header>
+
+          <section className="about-section about-section--intro">
+            <div className="about-section__head">
+              <span className="about-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M4 7.5h16M4 12h10M4 16.5h7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="18" cy="16" r="3.2" stroke="currentColor" strokeWidth="1.8"/></svg>
+              </span>
+              <div>
+                <span className="form-kicker">Šta je Krećem</span>
+                <h2>Marketplace putne pomoći</h2>
+              </div>
+            </div>
+            <p>
+              Vozač prijavi kvar i vidi samo majstore kvalifikovane za taj problem.
+              Majstor vodi profil, cenovnik i dostupnost, prima zahteve u radijusu i završava
+              posao kroz dashboard — od zahteva do ocene, u jednom toku.
+            </p>
+          </section>
+
+          <div className="about-split">
+            <section className="about-section about-section--flow">
+              <div className="about-section__head">
+                <span className="about-icon about-icon--driver" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8"/><path d="M5 19.5c1.2-3.2 3.6-4.8 7-4.8s5.8 1.6 7 4.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
+                </span>
+                <div>
+                  <span className="form-kicker">Tok za vozača</span>
+                  <h2>Od kvara do pomoći</h2>
+                </div>
+              </div>
+              <ol className="about-steps">
+                <li><span className="about-steps__n">1</span><div><strong>Izaberite kvar</strong><span>jedna od ponuđenih kategorija</span></div></li>
+                <li><span className="about-steps__n">2</span><div><strong>Izaberite majstora</strong><span>cena i ocena unapred</span></div></li>
+                <li><span className="about-steps__n">3</span><div><strong>Pošaljite zahtev</strong><span>čekate potvrdu majstora</span></div></li>
+                <li><span className="about-steps__n">4</span><div><strong>Pratite dolazak</strong><span>mapa, ETA, status</span></div></li>
+                <li><span className="about-steps__n">5</span><div><strong>Potvrdite završetak</strong><span>PIN i ocena usluge</span></div></li>
+              </ol>
+            </section>
+
+            <section className="about-section about-section--flow">
+              <div className="about-section__head">
+                <span className="about-icon about-icon--helper" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none"><path d="M8.5 14.5 5 18l2.2.8L8 21l3.5-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/><path d="M14 4.5 19.5 10l-7.8 7.8H6.2v-5.5L14 4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>
+                </span>
+                <div>
+                  <span className="form-kicker">Tok za majstora</span>
+                  <h2>Od naloga do posla</h2>
+                </div>
+              </div>
+              <ol className="about-steps">
+                <li><span className="about-steps__n">1</span><div><strong>Registrujte se</strong><span>profil, veštine, radijus</span></div></li>
+                <li><span className="about-steps__n">2</span><div><strong>Objavite usluge</strong><span>cenovnik vidljiv vozačima</span></div></li>
+                <li><span className="about-steps__n">3</span><div><strong>Uključite dostupnost</strong><span>primajte zahteve u zoni</span></div></li>
+                <li><span className="about-steps__n">4</span><div><strong>Prihvatite posao</strong><span>ili odbijte ako ne možete</span></div></li>
+                <li><span className="about-steps__n">5</span><div><strong>Završite posao</strong><span>novčanik prati kredite</span></div></li>
+              </ol>
+            </section>
+          </div>
+
+          <section className="about-section">
+            <div className="about-section__head">
+              <span className="about-icon about-icon--driver" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M4 16.5h16l-1.4-4.2a2 2 0 0 0-1.9-1.3H7.3a2 2 0 0 0-1.9 1.3L4 16.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/><circle cx="7.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8"/><circle cx="16.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8"/><path d="M7 11V8.8A2.8 2.8 0 0 1 9.8 6h4.4A2.8 2.8 0 0 1 17 8.8V11" stroke="currentColor" strokeWidth="1.8"/></svg>
+              </span>
+              <div>
+                <span className="form-kicker">Za vozače</span>
+                <h2>Šta dobijate na putu</h2>
+              </div>
+            </div>
+            <ul className="about-feature-grid">
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.8"/><path d="m16 16 4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg></span>
+                <strong>Izbor kvara i majstora</strong>
+                <span>Kvalifikovani majstori, cena, ocena i područje — pre slanja zahteva.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 21s6.5-5.2 6.5-10.2A6.5 6.5 0 0 0 12 4.3a6.5 6.5 0 0 0-6.5 6.5C5.5 15.8 12 21 12 21Z" stroke="currentColor" strokeWidth="1.8"/><circle cx="12" cy="10.8" r="2.2" stroke="currentColor" strokeWidth="1.8"/></svg></span>
+                <strong>GPS lokacija</strong>
+                <span>Zahtev ide sa vaše lokacije da majstor tačno zna gde da stigne.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.8"/><path d="M12 8v4.5l3 1.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg></span>
+                <strong>Praćenje uživo</strong>
+                <span>Mapa, udaljenost i ETA dok majstor ide ka vama.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="m7 12 3.2 3.2L17 8.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/><rect x="3.5" y="3.5" width="17" height="17" rx="4" stroke="currentColor" strokeWidth="1.8"/></svg></span>
+                <strong>Završetak i ocena</strong>
+                <span>PIN potvrda i ocena majstora posle obavljenog posla.</span>
+              </li>
+            </ul>
+          </section>
+
+          <section className="about-section">
+            <div className="about-section__head">
+              <span className="about-icon about-icon--helper" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M8.5 14.5 5 18l2.2.8L8 21l3.5-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/><path d="M14 4.5 19.5 10l-7.8 7.8H6.2v-5.5L14 4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>
+              </span>
+              <div>
+                <span className="form-kicker">Za majstore</span>
+                <h2>Šta dobijate na terenu</h2>
+              </div>
+            </div>
+            <ul className="about-feature-grid about-feature-grid--3">
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8"/><path d="M5 19.5c1.2-3.2 3.6-4.8 7-4.8s5.8 1.6 7 4.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg></span>
+                <strong>Profil i veštine</strong>
+                <span>Bio, područje, radijus i veštine — vozači vide ko ste.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 8h10M7 12h10M7 16h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" strokeWidth="1.8"/></svg></span>
+                <strong>Cenovnik usluga</strong>
+                <span>Dodajte, menjajte i aktivirajte usluge sa cenom u RSD.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 12h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.8"/><circle cx="16.5" cy="12" r="2.2" fill="currentColor"/></svg></span>
+                <strong>Dostupnost</strong>
+                <span>Uključite primanje zahteva kad ste spremni za posao.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.8"/><path d="M3.5 9.5h17" stroke="currentColor" strokeWidth="1.8"/></svg></span>
+                <strong>Dashboard</strong>
+                <span>Inbox, metrike, prihvatanje i istorija poslova.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="6" width="17" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.8"/><path d="M3.5 10h17" stroke="currentColor" strokeWidth="1.8"/><circle cx="16.5" cy="14.2" r="1.3" fill="currentColor"/></svg></span>
+                <strong>Novčanik</strong>
+                <span>Krediti, provizija pri prihvatanju i welcome bonus.</span>
+              </li>
+              <li>
+                <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 21s6.5-5.2 6.5-10.2A6.5 6.5 0 0 0 12 4.3a6.5 6.5 0 0 0-6.5 6.5C5.5 15.8 12 21 12 21Z" stroke="currentColor" strokeWidth="1.8"/><circle cx="12" cy="10.8" r="2.2" stroke="currentColor" strokeWidth="1.8"/></svg></span>
+                <strong>Lokacija na terenu</strong>
+                <span>Delite GPS dok ste na poslu — vozač prati dolazak.</span>
+              </li>
+            </ul>
+          </section>
+
+          <section className="about-section about-section--pay">
+            <div className="about-section__head">
+              <span className="about-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="6" width="17" height="12" rx="2.5" stroke="currentColor" strokeWidth="1.8"/><path d="M3.5 10h17" stroke="currentColor" strokeWidth="1.8"/><circle cx="16.5" cy="14.2" r="1.3" fill="currentColor"/></svg>
+              </span>
+              <div>
+                <span className="form-kicker">Plaćanje</span>
+                <h2>Jasna cena, bez iznenađenja</h2>
+              </div>
+            </div>
+            <p>
+              Cena je fiksna pre slanja zahteva. Vozač bira gotovinu ili rezervaciju karticom;
+              majstor radi preko novčanika sa provizijom platforme.
+            </p>
+            <ul className="about-pay-grid">
+              <li>
+                <strong>Gotovina</strong>
+                <span>Plaćanje majstoru na licu mesta posle PIN potvrde, po prikazanoj ceni.</span>
+              </li>
+              <li>
+                <strong>Kartica</strong>
+                <span>Rezervacija iznosa pri zahtevu; naplata tek posle završetka. Otkaz = poništavanje.</span>
+              </li>
+              <li>
+                <strong>Novčanik</strong>
+                <span>Provizija ~15% (min. 200 RSD) pri prihvatanju; kredite dopunite u profilu.</span>
+              </li>
+            </ul>
+          </section>
+
+          <section className="about-section about-section--goal">
+            <div className="about-section__head">
+              <span className="about-icon about-icon--goal" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none"><path d="M12 3v18M12 5.5c3.5 0 6 1.6 6 3.5S15.5 12.5 12 12.5 6 10.9 6 9 8.5 5.5 12 5.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </span>
+              <div>
+                <span className="form-kicker">Cilj</span>
+                <h2>Manje stresa na putu. Pošteniji rad za majstore.</h2>
+              </div>
+            </div>
+            <p>
+              Pomoć treba da stigne brže i predvidljivije: vozač zna cenu i vidi ko dolazi;
+              majstor bira usluge, zonu i vreme rada — bez nejasnih posrednika.
+            </p>
+            <ul className="about-goal-points">
+              <li>Transparentne cene pre zahteva</li>
+              <li>Kvalifikovani majstori po kvaru</li>
+              <li>Praćenje u realnom vremenu</li>
+              <li>Kontrola rada i zarade</li>
+            </ul>
+          </section>
+
+          <div className="about-cta">
+            <button className="btn btn--primary" onClick={() => navigate("/")}>Pošalji zahtev</button>
+            <button className="btn btn--secondary" onClick={() => navigate(helperProfile ? "/dashboard" : "/login")}>
+              {helperProfile ? "Otvori dashboard" : "Prijava za majstore"}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {route === "cookies" && (
+        <section className="about-page">
+          <div className="hero-orb hero-orb--one" />
+          <div className="hero-orb hero-orb--two" />
+
+          <header className="about-hero">
+            <img className="about-logo about-logo--sm" src="/logo.webp" alt="Krećem" width={100} height={96} />
+            <span className="eyebrow"><span>●</span> Privatnost</span>
+            <h1>Kolačići</h1>
+            <p className="hero-lead">
+              Na Krećem koristimo kolačiće i lokalno skladište da bi sajt radio ispravno —
+              posebno za sesiju majstora i vaš izbor saglasnosti.
+            </p>
+          </header>
+
+          <section className="about-section">
+            <span className="form-kicker">Neophodni</span>
+            <h2>Šta je obavezno</h2>
+            <ul className="about-capability-list">
+              <li>
+                <strong>provider_session</strong>
+                <span>
+                  HTTP kolačić sesije majstora nakon prijave ili registracije. Omogućava bezbedan
+                  pristup dashboardu. Traje do isteka sesije ili odjave.
+                </span>
+              </li>
+              <li>
+                <strong>pnp.cookieConsent</strong>
+                <span>
+                  Lokalna preferenca (localStorage) da zapamtimo da li ste prihvatili sve kolačiće
+                  ili samo neophodne. Čuva se dok je ne obrišete u pregledaču.
+                </span>
+              </li>
+              <li>
+                <strong>pnp.activeRequest</strong>
+                <span>
+                  Lokalni snimak aktivnog zahteva vozača (ID, status, PIN) da se tok ne izgubi pri
+                  osvežavanju stranice. Briše se kada se zahtev završi ili otkaže.
+                </span>
+              </li>
+            </ul>
+          </section>
+
+          <section className="about-section">
+            <span className="form-kicker">Opciono</span>
+            <h2>Dodatni kolačići</h2>
+            <p>
+              Trenutno ne koristimo marketinške ni analiticke kolačiće trećih strana. Ako ih uvedemo,
+              pojaviće se u ovoj politici i u baneru za saglasnost.
+            </p>
+          </section>
+
+          <section className="about-section">
+            <span className="form-kicker">Vaš izbor</span>
+            <h2>Kako menjate saglasnost</h2>
+            <p>
+              Pri prvoj poseti birate „Prihvati sve“ ili „Samo neophodni“. Izbor se pamti lokalno.
+              Brisanjem podataka sajta u pregledaču baner se ponovo prikazuje.
+            </p>
+            <div className="about-cta">
+              <button
+                className="btn btn--primary"
+                onClick={() => {
+                  saveCookieConsent("all");
+                  setCookieConsent("all");
+                }}
+              >
+                Prihvati sve
+              </button>
+              <button
+                className="btn btn--ghost"
+                onClick={() => {
+                  saveCookieConsent("essential");
+                  setCookieConsent("essential");
+                }}
+              >
+                Samo neophodni
+              </button>
+            </div>
+          </section>
+        </section>
+      )}
+
+      <main className={`shell shell--${mode}${helperScreen === "auth" || route === "about" || route === "cookies" ? " shell--plain" : ""}`}>
+
+        {mode === "driver" && screen === "quote" && quote && (
+          <section className="panel panel--narrow">
+            <button className="linkish" onClick={() => setScreen("home")}>Nazad</button>
+            <h2>Potvrda zahteva</h2>
+            <p className="muted">{selected?.label} · {selected?.hint}</p>
+            <div className="quote-grid">
+              <div>
+                <div className="mega">{quote.amount.toLocaleString("sr-RS")} RSD</div>
+                <div className="muted">Fiksna cena</div>
+              </div>
+              <div>
+                <div className="mega">{quote.etaMinutes} min</div>
+                <div className="muted">Procenjeni dolazak</div>
+              </div>
+            </div>
+            {quote.surchargeNote && <p className="note">{quote.surchargeNote}</p>}
+            <button className="btn btn--primary btn--block" onClick={sendRequest} disabled={loading}>
+              {loading ? "Šaljem..." : "Pošalji zahtev"}
+            </button>
+            <button className="btn btn--ghost btn--block" onClick={() => setScreen("home")}>Otkaži</button>
+          </section>
+        )}
+
+        {mode === "driver" && screen === "waiting" && (
+          <section className="panel panel--waiting">
+            <header className="waiting-head">
+              <div className="radar" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </div>
+              <div className="waiting-head__copy">
+                <p className="form-kicker">Zahtev poslat</p>
+                <h2>Čekamo potvrdu majstora</h2>
+                <p className="waiting-head__status">
+                  <span className="waiting-pulse" />
+                  {selectedProviderService?.provider.name ?? "Majstor"} je obavešten · {waitSeconds}s
+                </p>
+              </div>
+            </header>
+
+            <div className="detail-table" role="table" aria-label="Pregled zahteva">
+              <div className="detail-table__row" role="row">
+                <span role="cell">Usluga</span>
+                <strong role="cell">{activeServiceLabel}</strong>
+              </div>
+              <div className="detail-table__row" role="row">
+                <span role="cell">Majstor</span>
+                <strong role="cell" className="detail-table__person">
+                  {selectedProviderService ? (
+                    <ProfileAvatar
+                      name={selectedProviderService.provider.name}
+                      avatarUrl={selectedProviderService.provider.avatarUrl}
+                      className="detail-table__avatar"
+                    />
+                  ) : null}
+                  {selectedProviderService?.provider.name ?? "—"}
+                </strong>
+              </div>
+              <div className="detail-table__row" role="row">
+                <span role="cell">Cena</span>
+                <strong role="cell">
+                  {(selectedProviderService?.service.priceRsd ?? completedAmount).toLocaleString("sr-RS")} RSD
+                </strong>
+              </div>
+              <div className="detail-table__row" role="row">
+                <span role="cell">Plaćanje</span>
+                <strong role="cell">{paymentMethodLabel(paymentMethod)}</strong>
+              </div>
+              <div className="detail-table__row" role="row">
+                <span role="cell">Status plaćanja</span>
+                <strong role="cell">{paymentStatusLabel(paymentMethod, paymentStatus)}</strong>
+              </div>
+              <div className="detail-table__row" role="row">
+                <span role="cell">Lokacija</span>
+                <strong role="cell">{locationLabel}</strong>
+              </div>
+              <div className="detail-table__row" role="row">
+                <span role="cell">Broj zahteva</span>
+                <strong role="cell" className="detail-table__mono">{requestId?.slice(0, 8) ?? "—"}</strong>
+              </div>
+            </div>
+
+            <div className="waiting-actions">
+              <button className="btn btn--ghost btn--block" onClick={cancelRequest} disabled={loading}>
+                Otkaži zahtev
+              </button>
+            </div>
+          </section>
+        )}
+
+        {mode === "driver" && screen === "tracking" && provider && (
+          <section className="panel panel--tracking">
+            <header className="tracking-head">
+              <div className="provider-row">
+                <ProfileAvatar name={provider.name} avatarUrl={provider.avatarUrl} className="avatar" />
+                <div className="provider-row__copy">
+                  <strong>{provider.name}</strong>
+                  <div className="muted">
+                    ★ {provider.rating.toFixed(1)} · {requestStatusLabel(tracking?.status ?? "ASSIGNED")}
+                  </div>
+                </div>
+                <div className="eta-pill">
+                  <strong>{liveEta ?? "—"}</strong>
+                  <span>{(liveEta ?? 0) === 0 ? "stigao" : "min"}</span>
+                </div>
+              </div>
+              <div className="tracking-stats" role="group" aria-label="Detalji praćenja">
+                <article>
+                  <span>Udaljenost</span>
+                  <strong>{liveDistanceKm != null ? formatDistanceKm(liveDistanceKm) : "—"}</strong>
+                </article>
+                <article>
+                  <span>Status</span>
+                  <strong>{requestStatusLabel(tracking?.status ?? "ASSIGNED")}</strong>
+                </article>
+                <article>
+                  <span>Plaćanje</span>
+                  <strong>{paymentMethod === "CARD" ? "Kartica" : "Gotovina"}</strong>
+                </article>
+                <article>
+                  <span>Ažurirano</span>
+                  <strong>
+                    {tracking?.updatedAt
+                      ? new Date(tracking.updatedAt).toLocaleTimeString("sr-RS", { hour: "2-digit", minute: "2-digit" })
+                      : "čeka GPS"}
+                  </strong>
+                </article>
+              </div>
+              <p className="tracking-pay-note">{paymentStatusLabel(paymentMethod, paymentStatus)}</p>
+            </header>
+
+            <div className="map-frame map-frame--tracking">
+              {tracking ? (
+                <MapView
+                  userLat={location.latitude}
+                  userLng={location.longitude}
+                  providerLat={tracking.latitude}
+                  providerLng={tracking.longitude}
+                  providerHeading={tracking.heading}
+                  etaMinutes={liveEta}
+                />
+              ) : (
+                <div className="map-placeholder">
+                  <p>Čekamo lokaciju majstora…</p>
+                  <small>Mapa će se pojaviti čim majstor krene ka vama.</small>
+                </div>
+              )}
+            </div>
+
+            {completionPin && (
+              <div className="pin-box">
+                <div className="pin-box__copy">
+                  <span>PIN za završetak</span>
+                  <p>Potvrdite kad je usluga gotova. Majstor takođe može da završi posao.</p>
+                </div>
+                <strong>{completionPin}</strong>
+              </div>
+            )}
+
+            <div className="tracking-footer">
+              <p className="tracking-footer__label">Ocena usluge <em>(obavezno)</em></p>
+              <div className="stars" role="group" aria-label="Ocena od 1 do 5">
+                {[1, 2, 3, 4, 5].map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={rating >= value ? "star star--on" : "star"}
+                    onClick={() => setRating(value)}
+                    aria-label={`Ocena ${value}`}
+                    aria-pressed={rating === value}
+                  >
+                    ★
+                  </button>
+                ))}
+              </div>
+              <p className="tracking-footer__hint">
+                {rating > 0 ? `Izabrano: ${rating}/5` : "Dodirnite zvezde da ocenite majstora."}
+              </p>
+              <div className="tracking-actions">
+                <button
+                  className="btn btn--primary btn--block"
+                  onClick={() => void completeRequest()}
+                  disabled={loading || !completionPin || rating < 1}
+                >
+                  {loading ? "Završavam..." : "Potvrdi završetak"}
+                </button>
+                <button className="btn btn--ghost btn--block" onClick={cancelRequest} disabled={loading}>
+                  Otkaži zahtev
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {mode === "driver" && screen === "complete" && (
+          <section className="panel panel--narrow panel--center">
+            <p className="eyebrow">Završeno</p>
+            <h2>Hvala</h2>
+            <p className="muted">Usluga {activeServiceLabel} je uspešno završena.</p>
+            {completedAmount > 0 && (
+              <div className="mega">{completedAmount.toLocaleString("sr-RS")} RSD</div>
+            )}
+            {rating > 0 && (
+              <p className="complete-rating-note">Vaša ocena: {"★".repeat(rating)}{"☆".repeat(5 - rating)} ({rating}/5)</p>
+            )}
+            <p className="complete-pay-note">
+              {paymentMethodLabel(paymentMethod)} · {paymentStatusLabel(paymentMethod, paymentStatus)}
+            </p>
+            <button className="btn btn--primary btn--block" onClick={() => { resetDriver(); setScreen("home"); }}>
+              Novi zahtev
+            </button>
+          </section>
+        )}
+
+        {mode === "helper" && helperScreen === "profile" && helperProfile && (
+          <section className="panel panel--narrow">
+            <button className="linkish" onClick={() => setHelperScreen("dashboard")}>Nazad na dashboard</button>
+            <div className="panel-head">
+              <h2>Uredi profil</h2>
+              <p>Ovi podaci se prikazuju vozačima i koriste za pronalaženje usluga u okolini.</p>
+            </div>
+            <label className="field">
+              <span>Ime / naziv</span>
+              <input value={profileName} onChange={(e) => setProfileName(e.target.value)} maxLength={80} />
+            </label>
+            <label className="field">
+              <span>O meni</span>
+              <textarea value={profileBio} onChange={(e) => setProfileBio(e.target.value)} maxLength={1000} rows={5} />
+            </label>
+            <label className="field">
+              <span>Područje rada</span>
+              <input value={profileServiceArea} onChange={(e) => setProfileServiceArea(e.target.value)} maxLength={120} />
+            </label>
+            <label className="field">
+              <span>Radijus usluge (km)</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={profileRadius}
+                onChange={(e) => setProfileRadius(Number(e.target.value) || 15)}
+              />
+            </label>
+            <CatalogPickList
+              label={<>Delatnosti <em>(obavezno)</em></>}
+              options={catalogVerticals}
+              selected={profileVerticalCodes}
+              emptyHint="Izaberite bar jednu delatnost."
+              onChange={(next) => {
+                setProfileVerticalCodes(next);
+                setProfileCategories((current) =>
+                  current.filter((code) =>
+                    catalogJobs.some((job) => job.code === code && next.includes(job.verticalCode))
+                  )
+                );
+              }}
+            />
+            <CatalogPickList
+              label={<>Poslovi koje nudite <em>(obavezno)</em></>}
+              options={profileJobOptions}
+              selected={profileCategories}
+              disabled={profileVerticalCodes.length === 0}
+              emptyHint="Izaberite bar jedan posao."
+              onChange={setProfileCategories}
+            />
+            <button
+              className="btn btn--primary btn--block"
+              onClick={saveHelperProfile}
+              disabled={loading || profileName.trim().length < 2 || profileVerticalCodes.length === 0 || profileCategories.length === 0}
+            >
+              {loading ? "Čuvam..." : "Sačuvaj profil"}
+            </button>
+          </section>
+        )}
+
+        {mode === "helper" && helperScreen === "dashboard" && helperProfile && (
+          <section className="dashboard">
+            <aside className="dashboard-sidebar">
+              <div className="dashboard-person">
+                <ProfileAvatar
+                  name={helperProfile.name}
+                  avatarUrl={helperProfile.avatarUrl}
+                  className="dashboard-avatar"
+                />
+                <div>
+                  <strong>{helperProfile.name}</strong>
+                  <span>{providerRoleLabel(helperProfile.type, helperProfile.tier)}</span>
+                </div>
+              </div>
+              <nav className="dashboard-nav" aria-label="Dashboard navigacija">
+                {([
+                  ["overview", "Pregled", "01"],
+                  ["requests", "Zahtevi", "02"],
+                  ["services", "Usluge", "03"],
+                  ["profile", "Profil", "04"],
+                ] as const).map(([tab, label, number]) => (
+                  <button
+                    key={tab}
+                    className={dashboardTab === tab ? "dashboard-nav__item dashboard-nav__item--active" : "dashboard-nav__item"}
+                    onClick={() => navigate(tab === "overview" ? "/dashboard" : `/dashboard/${tab}`)}
+                  >
+                    <span>{number}</span>
+                    <em>{label}</em>
+                  </button>
+                ))}
+              </nav>
+              <button className="dashboard-logout" onClick={logoutHelper}>Odjavi se</button>
+            </aside>
+
+            <div className="dashboard-main">
+              <header className="dashboard-header">
+                <div>
+                  <span className="form-kicker">Vaš radni prostor</span>
+                  <h2>{dashboardTab === "overview" ? `Zdravo, ${helperProfile.name.split(" ")[0]}` : ({
+                    requests: "Zahtevi",
+                    services: "Usluge i cene",
+                    profile: "Profil",
+                  } as const)[dashboardTab]}</h2>
+                </div>
+                <div className="dashboard-header__actions">
+                  <button
+                    className={helperOnline ? "availability availability--on" : "availability"}
+                    onClick={toggleHelperOnline}
+                    disabled={!["OFFLINE", "ONLINE_AVAILABLE"].includes(helperProfile.workStatus)}
+                  >
+                    <span />
+                    {["EN_ROUTE", "ON_SITE"].includes(helperProfile.workStatus)
+                      ? "Na poslu"
+                      : helperOnline ? "Dostupan" : "Nedostupan"}
+                  </button>
+                  <button className="dashboard-logout dashboard-logout--mobile" onClick={logoutHelper}>Odjava</button>
+                </div>
+              </header>
+
+              {dashboardTab === "overview" && (
+                <>
+                  {needsSkillsSetup && (
+                    <div className="setup-banner">
+                      <div>
+                        <strong>Dopunite profil</strong>
+                        <p>Obavezno izaberite bar jednu veštinu da biste primali zahteve.</p>
+                      </div>
+                      <button className="btn btn--primary" onClick={() => navigate("/dashboard/profile")}>
+                        Otvori profil
+                      </button>
+                    </div>
+                  )}
+                  {!needsSkillsSetup && needsHelperSetup && (
+                    <div className="setup-banner">
+                      <div>
+                        <strong>Još niste vidljivi vozačima</strong>
+                        <p>Dodajte bar jednu aktivnu uslugu i uključite dostupnost.</p>
+                      </div>
+                      <button className="btn btn--primary" onClick={() => navigate("/dashboard/services")}>
+                        Dodaj uslugu
+                      </button>
+                    </div>
+                  )}
+                  {!needsSkillsSetup && !needsHelperSetup && missingServiceLabels.length > 0 && (
+                    <div className="setup-banner setup-banner--info">
+                      <div>
+                        <strong>Nedostaje cena za neke veštine</strong>
+                        <p>
+                          Imate veštine bez objavljene usluge: {missingServiceLabels.join(", ")}.
+                          Objavite cenu da budete vidljivi za te kvarove.
+                        </p>
+                      </div>
+                      <button className="btn btn--primary" onClick={() => navigate("/dashboard/services")}>
+                        Objavi cene
+                      </button>
+                    </div>
+                  )}
+                  <div className="metric-grid">
+                    <article>
+                      <span>Aktivni zahtevi</span>
+                      <strong>{helperRequests.filter((item) => !["COMPLETED", "CANCELLED"].includes(item.status)).length}</strong>
+                      <small>Trenutno u radu</small>
+                    </article>
+                    <button
+                      type="button"
+                      className="metric-grid__action"
+                      onClick={() => navigate("/dashboard/services")}
+                    >
+                      <span>Usluge</span>
+                      <strong>{providerServices.filter((item) => item.active).length}</strong>
+                      <small>Aktivne ponude · otvori</small>
+                    </button>
+                    <article>
+                      <span>Novčanik</span>
+                      <strong>{wallet ? wallet.availableCredits.toLocaleString("sr-RS") : "—"}</strong>
+                      <small>RSD dostupno</small>
+                    </article>
+                    <article>
+                      <span>Ocena</span>
+                      <strong>{helperProfile.ratingAverage.toFixed(1)}</strong>
+                      <small>Prosek vozača</small>
+                    </article>
+                  </div>
+
+                  <section className="dashboard-card dashboard-card--inbox">
+                    <div className="dashboard-card__head">
+                      <div>
+                        <span className="form-kicker">Inbox</span>
+                        <h3>Novi zahtevi</h3>
+                      </div>
+                      <button className="icon-button" onClick={() => void refreshOpenRequests()} aria-label="Osveži zahteve">↻</button>
+                    </div>
+                    {!helperOnline && (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Niste dostupni</strong>
+                        <p>Uključite dostupnost da primite nove zahteve u okolini.</p>
+                      </div>
+                    )}
+                    {helperOnline && needsHelperSetup && (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Nedostaje usluga</strong>
+                        <p>Objavite bar jednu aktivnu uslugu da vas vozači vide.</p>
+                      </div>
+                    )}
+                    {helperOnline && !needsHelperSetup && openRequests.length === 0 && (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Nema novih zahteva</strong>
+                        <p>Ostanite online — novi poslovi će se pojaviti ovde.</p>
+                      </div>
+                    )}
+                    <div className="request-stack">
+                      {openRequests.slice(0, 6).map((item) => (
+                        <article className="request-card" key={item.id}>
+                          <div className="request-card__main">
+                            <span className="request-row__icon">{categoryLabel(catalogJobs, item.category).slice(0, 1)}</span>
+                            <div>
+                              <strong>{categoryLabel(catalogJobs, item.category)}</strong>
+                              <small>
+                                {item.etaMinutes != null ? `${item.etaMinutes} min ETA · ` : ""}
+                                {item.latitude.toFixed(3)}, {item.longitude.toFixed(3)}
+                              </small>
+                            </div>
+                            <div className="request-row__price">
+                              <strong>{item.quoteAmount.toLocaleString("sr-RS")}</strong>
+                              <small>RSD</small>
+                            </div>
+                          </div>
+                          <div className="request-card__actions">
+                            <button className="btn btn--primary btn--sm" disabled={helperBusyId === item.id} onClick={() => void acceptAsHelper(item.id)}>Prihvati</button>
+                            <button className="btn btn--ghost btn--sm" disabled={helperBusyId === item.id} onClick={() => void declineAsHelper(item.id)}>Odbij</button>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+                </>
+              )}
+
+              {dashboardTab === "requests" && (
+                <section className="dashboard-card">
+                  <div className="dashboard-card__head">
+                    <div><span className="form-kicker">Istorija</span><h3>Moji zahtevi</h3></div>
+                    <button className="icon-button" onClick={() => void refreshHelperRequests()} aria-label="Osveži moje zahteve">↻</button>
+                  </div>
+                  {helperRequests.length === 0 && (
+                    <div className="empty-state empty-state--premium">
+                      <strong>Još nema zahteva</strong>
+                      <p>Kada prihvatite posao, pojaviće se ovde sa statusom i akcijama.</p>
+                    </div>
+                  )}
+                  <div className="request-stack">
+                    {helperRequests.map((item) => (
+                      <article className="request-card" key={item.id}>
+                        <div className="request-card__main">
+                          <span className="request-row__icon">{categoryLabel(catalogJobs, item.category).slice(0, 1)}</span>
+                          <div>
+                            <strong>{categoryLabel(catalogJobs, item.category)}</strong>
+                            <small>{new Date(item.createdAt).toLocaleDateString("sr-RS")}</small>
+                          </div>
+                          <span className={`request-status request-status--${item.status.toLowerCase()}`}>{item.status}</span>
+                          <div className="request-row__price">
+                            <strong>{item.quoteAmount.toLocaleString("sr-RS")}</strong>
+                            <small>RSD</small>
+                          </div>
+                        </div>
+                        {!["COMPLETED", "CANCELLED", "MATCHING"].includes(item.status) && (
+                          <div className="request-card__actions">
+                            <button
+                              className="btn btn--primary btn--sm"
+                              disabled={helperBusyId === item.id}
+                              onClick={() => void selfCompleteRequest(item.id)}
+                            >
+                              {helperBusyId === item.id ? "..." : "Završi posao"}
+                            </button>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {dashboardTab === "services" && (
+                <div className="dashboard-grid dashboard-grid--services">
+                  <section className="dashboard-card dashboard-card--services-list">
+                    <div className="dashboard-card__head">
+                      <div>
+                        <span className="form-kicker">Cenovnik</span>
+                        <h3>Moje usluge</h3>
+                      </div>
+                      <span className="status-chip">
+                        {providerServices.filter((item) => item.active).length} aktivnih · {providerServices.length} ukupno
+                      </span>
+                    </div>
+                    {providerServices.length === 0 && (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Još nema usluga</strong>
+                        <p>Objavite prvu uslugu da vas vozači vide u katalogu.</p>
+                      </div>
+                    )}
+                    <div className="service-list-stack">
+                      {providerServices.map((service) => (
+                        <article className={`service-card${service.active ? "" : " service-card--off"}`} key={service.id}>
+                          <div className="service-card__body">
+                            <div className="service-card__title">
+                              <strong>{service.name}</strong>
+                              <span className={service.active ? "status-chip status-chip--on" : "status-chip"}>
+                                {service.active ? "Aktivna" : "Neaktivna"}
+                              </span>
+                            </div>
+                            <p>{service.description || "Bez dodatnog opisa"}</p>
+                          </div>
+                          <div className="service-card__footer">
+                            {editingServiceId === service.id ? (
+                              <div className="service-card__price-edit">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  step={50}
+                                  value={editingServicePrice}
+                                  onChange={(e) =>
+                                    setEditingServicePrice(
+                                      e.target.value === "" ? "" : Number(e.target.value)
+                                    )
+                                  }
+                                  aria-label="Nova cena usluge"
+                                />
+                                <span>RSD</span>
+                                <button
+                                  className="btn btn--primary btn--sm"
+                                  disabled={loading || editingServicePrice === ""}
+                                  onClick={() =>
+                                    void updateServicePrice(
+                                      service,
+                                      Number(editingServicePrice)
+                                    )
+                                  }
+                                >
+                                  Sačuvaj
+                                </button>
+                                <button
+                                  className="btn btn--ghost btn--sm"
+                                  onClick={() => {
+                                    setEditingServiceId(null);
+                                    setEditingServicePrice("");
+                                  }}
+                                >
+                                  Otkaži
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="service-card__price">
+                                <strong>{service.priceRsd.toLocaleString("sr-RS")}</strong>
+                                <span>RSD</span>
+                                <button
+                                  type="button"
+                                  className="service-card__price-edit-btn"
+                                  onClick={() => {
+                                    setEditingServiceId(service.id);
+                                    setEditingServicePrice(service.priceRsd);
+                                  }}
+                                >
+                                  Izmeni
+                                </button>
+                              </div>
+                            )}
+                            <div className="service-card__actions">
+                              <button
+                                className={service.active ? "btn btn--ghost btn--sm" : "btn btn--secondary btn--sm"}
+                                onClick={() => void toggleProviderService(service)}
+                              >
+                                {service.active ? "Deaktiviraj" : "Aktiviraj"}
+                              </button>
+                              <button
+                                className="btn btn--danger btn--sm"
+                                onClick={() => void deleteProviderService(service.id)}
+                              >
+                                Obriši
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  </section>
+
+                  <section className="dashboard-card dashboard-card--service-form">
+                    <div className="dashboard-card__head">
+                      <div>
+                        <span className="form-kicker">Nova ponuda</span>
+                        <h3>Dodaj uslugu</h3>
+                      </div>
+                    </div>
+                    <div className="service-form">
+                      <label className="field">
+                        <span>Usluga <em>(obavezno)</em></span>
+                        <select
+                          value={serviceCategory}
+                          onChange={(e) => {
+                            setServiceCategory(e.target.value);
+                            setServiceDescription("");
+                            setServicePrice("");
+                          }}
+                        >
+                          <option value="">Izaberite uslugu…</option>
+                          {catalogJobs
+                            .filter((item) =>
+                              (profileCategories.length ? profileCategories : helperProfile.acceptedCategories)
+                                .includes(item.code)
+                            )
+                            .map((item) => {
+                              const alreadyOffered = providerServices.some((service) =>
+                                service.active && categoryFromServiceName(catalogJobs, service.name)?.code === item.code
+                              );
+                              return (
+                                <option key={item.value} value={item.value} disabled={alreadyOffered}>
+                                  {item.label} — {item.hint}{alreadyOffered ? " (već objavljeno)" : ""}
+                                </option>
+                              );
+                            })}
+                        </select>
+                      </label>
+                      {(profileCategories.length ? profileCategories : helperProfile.acceptedCategories).length === 0 && (
+                        <p className="note">Najpre izaberite veštine na profilu, zatim ovde objavite cenu za svaku.</p>
+                      )}
+
+                      {serviceCategory && (
+                        <>
+                          <label className="field">
+                            <span>Opis <em>(obavezno)</em></span>
+                            <textarea
+                              value={serviceDescription}
+                              onChange={(e) => setServiceDescription(e.target.value)}
+                              placeholder={catalogJobs.find((item) => item.value === serviceCategory)?.hint ?? "Šta korisnik dobija..."}
+                              maxLength={1000}
+                              rows={3}
+                              required
+                            />
+                          </label>
+                          <label className="field">
+                            <span>Cena (RSD) <em>(obavezno)</em></span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={1000000}
+                              value={servicePrice}
+                              onChange={(e) => setServicePrice(e.target.value === "" ? "" : Number(e.target.value))}
+                              placeholder="npr. 2000"
+                              required
+                            />
+                          </label>
+                          <button
+                            className="btn btn--primary btn--block"
+                            onClick={addProviderService}
+                            disabled={
+                              loading
+                              || !serviceCategory
+                              || !serviceDescription.trim()
+                              || servicePrice === ""
+                              || Number(servicePrice) <= 0
+                            }
+                          >
+                            {loading ? "Dodajem..." : "Objavi uslugu"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {dashboardTab === "profile" && (
+                <div className="profile-page">
+                  <section className="dashboard-card profile-hero">
+                    <div className="profile-hero__media">
+                      <label className={loading ? "profile-photo profile-photo--busy" : "profile-photo"}>
+                        <ProfileAvatar
+                          name={profileName.trim() || helperProfile.name}
+                          avatarUrl={helperProfile.avatarUrl}
+                          className="profile-photo__image"
+                        />
+                        <span className="profile-photo__overlay">
+                          {loading ? "Čuvam..." : helperProfile.avatarUrl ? "Promeni" : "Dodaj sliku"}
+                        </span>
+                        <input
+                          ref={avatarInputRef}
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp,image/*"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            event.target.value = "";
+                            if (file) void uploadHelperAvatar(file);
+                          }}
+                        />
+                      </label>
+                      {helperProfile.avatarUrl && (
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          disabled={loading}
+                          onClick={() => void removeHelperAvatar()}
+                        >
+                          Ukloni sliku
+                        </button>
+                      )}
+                      <p className="profile-photo__hint">Vozači vide ovu sliku dok čekaju i prate dolazak.</p>
+                    </div>
+
+                    <div className="profile-hero__copy">
+                      <span className="form-kicker">Javni profil</span>
+                      <h3>{profileName.trim() || helperProfile.name}</h3>
+                      <p className="profile-hero__role">{providerRoleLabel(helperProfile.type, helperProfile.tier)}</p>
+                      <div className="profile-hero__meta">
+                        <span>{helperOnline ? "Dostupan" : "Nedostupan"}</span>
+                        <i />
+                        <span>★ {helperProfile.ratingAverage.toFixed(1)}</span>
+                        <i />
+                        <span>{profileRadius} km</span>
+                      </div>
+                      {profileServiceArea.trim() && (
+                        <p className="profile-hero__area">{profileServiceArea.trim()}</p>
+                      )}
+                    </div>
+                  </section>
+
+                  <div className="profile-page__grid">
+                    <section className="dashboard-card dashboard-card--profile">
+                      <div className="dashboard-card__head">
+                        <div>
+                          <span className="form-kicker">Podaci</span>
+                          <h3>Izmena profila</h3>
+                        </div>
+                      </div>
+                      {needsSkillsSetup && (
+                        <div className="setup-banner setup-banner--inline">
+                          <div>
+                            <strong>Obavezno</strong>
+                            <p>Izaberite bar jednu veštinu da biste mogli da primate zahteve.</p>
+                          </div>
+                        </div>
+                      )}
+                      <div className="profile-edit-grid">
+                        <label className="field">
+                          <span>Ime / naziv</span>
+                          <input value={profileName} onChange={(e) => setProfileName(e.target.value)} maxLength={80} />
+                        </label>
+                        <label className="field">
+                          <span>Područje rada</span>
+                          <input
+                            value={profileServiceArea}
+                            onChange={(e) => setProfileServiceArea(e.target.value)}
+                            placeholder="npr. Novi Beograd i Zemun"
+                            maxLength={120}
+                          />
+                        </label>
+                        <label className="field field--wide">
+                          <span>O meni</span>
+                          <textarea
+                            value={profileBio}
+                            onChange={(e) => setProfileBio(e.target.value)}
+                            placeholder="Iskustvo, oprema, radno vreme..."
+                            maxLength={1000}
+                            rows={4}
+                          />
+                        </label>
+                        <label className="field">
+                          <span>Radijus usluge (km)</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={profileRadius}
+                            onChange={(e) => setProfileRadius(Number(e.target.value) || 15)}
+                          />
+                        </label>
+                        <CatalogPickList
+                          className="field field--wide"
+                          label={<>Delatnosti <em>(obavezno)</em></>}
+                          options={catalogVerticals}
+                          selected={profileVerticalCodes}
+                          emptyHint="Izaberite bar jednu delatnost."
+                          onChange={(next) => {
+                            setProfileVerticalCodes(next);
+                            setProfileCategories((current) =>
+                              current.filter((code) =>
+                                catalogJobs.some((job) => job.code === code && next.includes(job.verticalCode))
+                              )
+                            );
+                          }}
+                        />
+                        <CatalogPickList
+                          className="field field--wide"
+                          label={<>Poslovi <em>(obavezno)</em></>}
+                          options={profileJobOptions}
+                          selected={profileCategories}
+                          disabled={profileVerticalCodes.length === 0}
+                          emptyHint="Izaberite bar jedan posao."
+                          onChange={setProfileCategories}
+                        />
+                      </div>
+                      <div className="profile-edit-actions">
+                        <button
+                          className="btn btn--primary"
+                          onClick={saveHelperProfile}
+                          disabled={loading || profileName.trim().length < 2 || profileVerticalCodes.length === 0 || profileCategories.length === 0}
+                        >
+                          {loading ? "Čuvam..." : "Sačuvaj profil"}
+                        </button>
+                      </div>
+                    </section>
+
+                    <section className="dashboard-card wallet-card">
+                      <div className="dashboard-card__head">
+                        <div>
+                          <span className="form-kicker">Novčanik</span>
+                          <h3>Krediti</h3>
+                        </div>
+                        <button className="icon-button" onClick={() => void refreshWallet()} aria-label="Osveži novčanik">↻</button>
+                      </div>
+                      <div className="detail-table detail-table--compact">
+                        <div className="detail-table__row">
+                          <span>Dostupno</span>
+                          <strong className="detail-table__accent">
+                            {wallet ? `${wallet.availableCredits.toLocaleString("sr-RS")} RSD` : "—"}
+                          </strong>
+                        </div>
+                        <div className="detail-table__row">
+                          <span>Rezervisano</span>
+                          <strong>
+                            {wallet ? `${wallet.reservedCredits.toLocaleString("sr-RS")} RSD` : "—"}
+                          </strong>
+                        </div>
+                      </div>
+                      <p className="wallet-card__note">
+                        Provizija ~15% cene (min. 200 RSD). Primer:{" "}
+                        {(() => {
+                          const sample =
+                            providerServices.find((item) => item.active)?.priceRsd
+                            ?? providerServices[0]?.priceRsd
+                            ?? 3000;
+                          return `${sample.toLocaleString("sr-RS")} RSD → ${commissionEstimate(sample).toLocaleString("sr-RS")} RSD`;
+                        })()}
+                        .
+                      </p>
+                      <div className="wallet-card__actions">
+                        <button
+                          className="btn btn--primary btn--sm"
+                          onClick={() => void topupWallet(5000)}
+                          disabled={loading}
+                        >
+                          Dopuni kredite (+5.000)
+                        </button>
+                      </div>
+                      {walletLedger.length > 0 && (
+                        <div className="wallet-ledger">
+                          <span className="form-kicker">Poslednje stavke</span>
+                          <ul>
+                            {walletLedger.map((entry) => (
+                              <li key={entry.id}>
+                                <span>
+                                  <strong>{ledgerEntryLabel(entry.entryType)}</strong>
+                                  <small>
+                                    {new Date(entry.createdAt).toLocaleString("sr-RS", {
+                                      day: "2-digit",
+                                      month: "2-digit",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </small>
+                                </span>
+                                <em>{entry.amountRsd.toLocaleString("sr-RS")} RSD</em>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </section>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+      </main>
+
+      {cookieConsent === null && (
+        <aside className="cookie-banner" role="dialog" aria-label="Saglasnost za kolačiće">
+          <img className="cookie-banner__logo" src="/logo.webp" alt="" width={50} height={48} />
+          <div className="cookie-banner__copy">
+            <strong>Kolačići na Krećem</strong>
+            <p>
+              Koristimo neophodne kolačiće za sesiju majstora i rad sajta.
+              Detalje možete pročitati u politici kolačića.
+            </p>
+            <button className="linkish" onClick={() => navigate("/cookies")}>Politika kolačića</button>
+          </div>
+          <div className="cookie-banner__actions">
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={() => {
+                saveCookieConsent("essential");
+                setCookieConsent("essential");
+              }}
+            >
+              Samo neophodni
+            </button>
+            <button
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                saveCookieConsent("all");
+                setCookieConsent("all");
+              }}
+            >
+              Prihvati sve
+            </button>
+          </div>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+async function readError(res: Response) {
+  try {
+    const body = await res.json();
+    return body.error ?? `HTTP ${res.status}`;
+  } catch {
+    return `HTTP ${res.status}`;
+  }
+}

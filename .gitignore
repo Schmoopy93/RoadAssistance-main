@@ -2,6 +2,7 @@ node_modules/
 dist/
 build/
 coverage/
+apps/api/data/
 apps/api/src/generated/prisma/
 *.log
 .env

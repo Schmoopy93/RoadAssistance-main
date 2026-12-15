@@ -2,7 +2,6 @@ import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
-// Fix default marker icons (Vite/webpack asset issue)
 delete (L.Icon.Default.prototype as unknown as Record<string, unknown>)._getIconUrl;
 L.Icon.Default.mergeOptions({
   iconRetinaUrl: "https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png",
@@ -11,45 +10,50 @@ L.Icon.Default.mergeOptions({
 });
 
 const userIcon = L.divIcon({
-  className: "",
-  html: `<div style="
-    width:18px;height:18px;
-    background:#ff5a1f;
-    border:3px solid white;
-    border-radius:50%;
-    box-shadow:0 2px 8px rgba(0,0,0,0.35);
-  "></div>`,
+  className: "map-marker map-marker--user",
+  html: `<div class="map-marker__dot map-marker__dot--user"></div>`,
   iconSize: [18, 18],
   iconAnchor: [9, 9],
 });
 
-const providerIcon = L.divIcon({
-  className: "",
-  html: `<div style="
-    font-size:28px;
-    line-height:1;
-    filter:drop-shadow(0 2px 4px rgba(0,0,0,0.4));
-  ">🚗</div>`,
-  iconSize: [32, 32],
-  iconAnchor: [16, 16],
-});
+function makeProviderIcon(heading?: number) {
+  const rotation = heading != null ? `transform:rotate(${heading}deg);` : "";
+  return L.divIcon({
+    className: "map-marker map-marker--provider",
+    html: `<div class="map-marker__pin" style="${rotation}"><span></span></div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  });
+}
 
 interface MapViewProps {
   userLat: number;
   userLng: number;
   providerLat?: number;
   providerLng?: number;
+  providerHeading?: number;
   etaMinutes?: number;
 }
 
-export default function MapView({ userLat, userLng, providerLat, providerLng, etaMinutes }: MapViewProps) {
+const ANIMATION_STEPS = 20;
+const ANIMATION_INTERVAL_MS = 50;
+
+export default function MapView({
+  userLat,
+  userLng,
+  providerLat,
+  providerLng,
+  providerHeading,
+  etaMinutes,
+}: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const userMarkerRef = useRef<L.Marker | null>(null);
   const providerMarkerRef = useRef<L.Marker | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
+  const animFrameRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const prevProviderPos = useRef<{ lat: number; lng: number } | null>(null);
 
-  // Init map once
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -61,8 +65,9 @@ export default function MapView({ userLat, userLng, providerLat, providerLng, et
     });
 
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
       maxZoom: 19,
+      subdomains: "abc",
     }).addTo(map);
 
     userMarkerRef.current = L.marker([userLat, userLng], { icon: userIcon })
@@ -71,13 +76,18 @@ export default function MapView({ userLat, userLng, providerLat, providerLng, et
 
     mapRef.current = map;
 
+    const onResize = () => map.invalidateSize();
+    window.addEventListener("resize", onResize);
+    requestAnimationFrame(() => map.invalidateSize());
+
     return () => {
+      window.removeEventListener("resize", onResize);
+      if (animFrameRef.current) clearInterval(animFrameRef.current);
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
-  // Update user marker position
   useEffect(() => {
     if (!mapRef.current) return;
     const latlng: L.LatLngExpression = [userLat, userLng];
@@ -90,47 +100,59 @@ export default function MapView({ userLat, userLng, providerLat, providerLng, et
     }
   }, [userLat, userLng]);
 
-  // Update provider marker and route line
   useEffect(() => {
     if (!mapRef.current || providerLat === undefined || providerLng === undefined) return;
 
-    const provLatLng: L.LatLngExpression = [providerLat, providerLng];
+    const map = mapRef.current;
+    const targetLat = providerLat;
+    const targetLng = providerLng;
     const userLatLng: L.LatLngExpression = [userLat, userLng];
 
-    if (providerMarkerRef.current) {
-      providerMarkerRef.current.setLatLng(provLatLng);
+    if (animFrameRef.current) clearInterval(animFrameRef.current);
+
+    if (!providerMarkerRef.current) {
+      providerMarkerRef.current = L.marker([targetLat, targetLng], { icon: makeProviderIcon(providerHeading) })
+        .addTo(map)
+        .bindPopup(etaMinutes != null ? `Majstor · ETA ${etaMinutes} min` : "Majstor");
+      prevProviderPos.current = { lat: targetLat, lng: targetLng };
     } else {
-      providerMarkerRef.current = L.marker(provLatLng, { icon: providerIcon })
-        .addTo(mapRef.current)
-        .bindPopup(etaMinutes ? `Pomagač · ETA ${etaMinutes} min` : "Pomagač");
+      const from = prevProviderPos.current ?? { lat: targetLat, lng: targetLng };
+      let step = 0;
+
+      animFrameRef.current = setInterval(() => {
+        step++;
+        const t = step / ANIMATION_STEPS;
+        const lat = from.lat + (targetLat - from.lat) * t;
+        const lng = from.lng + (targetLng - from.lng) * t;
+        providerMarkerRef.current?.setLatLng([lat, lng]);
+
+        if (step >= ANIMATION_STEPS) {
+          if (animFrameRef.current) clearInterval(animFrameRef.current);
+          prevProviderPos.current = { lat: targetLat, lng: targetLng };
+        }
+      }, ANIMATION_INTERVAL_MS);
     }
 
-    // Update popup
-    if (etaMinutes) {
-      providerMarkerRef.current.setPopupContent(`Pomagač · ETA ${etaMinutes} min`);
-    }
+    providerMarkerRef.current.setIcon(makeProviderIcon(providerHeading));
+    providerMarkerRef.current.setPopupContent(
+      etaMinutes != null ? `Majstor · ETA ${etaMinutes} min` : "Majstor"
+    );
 
-    // Draw/update dashed route line
     if (routeLineRef.current) {
-      routeLineRef.current.setLatLngs([provLatLng, userLatLng]);
+      routeLineRef.current.setLatLngs([[targetLat, targetLng], userLatLng]);
     } else {
-      routeLineRef.current = L.polyline([provLatLng, userLatLng], {
-        color: "#ff5a1f",
+      routeLineRef.current = L.polyline([[targetLat, targetLng], userLatLng], {
+        color: "#4f8ef7",
         weight: 3,
         dashArray: "8 6",
-        opacity: 0.7,
-      }).addTo(mapRef.current);
+        opacity: 0.85,
+      }).addTo(map);
     }
 
-    // Fit both markers in view
-    const bounds = L.latLngBounds([provLatLng, userLatLng]);
-    mapRef.current.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
-  }, [providerLat, providerLng, etaMinutes]);
+    const bounds = L.latLngBounds([[targetLat, targetLng], userLatLng]);
+    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
+    requestAnimationFrame(() => map.invalidateSize());
+  }, [providerLat, providerLng, providerHeading, etaMinutes, userLat, userLng]);
 
-  return (
-    <div
-      ref={containerRef}
-      style={{ width: "100%", height: "100%", borderRadius: "inherit" }}
-    />
-  );
+  return <div ref={containerRef} className="map-view" />;
 }

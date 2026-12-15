@@ -92,6 +92,12 @@ enum SubscriptionPlanCode {
   ZONE_PARTNER
 }
 
+enum CatalogItemStatus {
+  ACTIVE
+  INACTIVE
+  PENDING
+}
+
 model User {
   id               String            @id @default(uuid()) @db.Uuid
   phone            String?           @unique @db.VarChar(32)
@@ -144,6 +150,11 @@ model AuthIdentity {
 model ProviderProfile {
   id                  String               @id @default(uuid()) @db.Uuid
   userId              String               @unique @db.Uuid
+  name                String               @db.VarChar(80)
+  bio                 String?              @db.Text
+  avatarUrl           String?              @db.Text
+  serviceArea         String?              @db.VarChar(120)
+  passwordHash        String?              @db.VarChar(255)
   type                ProviderType
   skills              String[]             @default([])
   serviceRadiusKm     Decimal              @db.Decimal(6, 2)
@@ -151,6 +162,8 @@ model ProviderProfile {
   workStatus          ProviderWorkStatus   @default(OFFLINE)
   ratingAverage       Decimal              @default(0) @db.Decimal(3, 2)
   available           Boolean              @default(false)
+  latitude            Decimal              @db.Decimal(9, 6)
+  longitude           Decimal              @db.Decimal(9, 6)
   createdAt           DateTime             @default(now()) @db.Timestamptz(3)
   updatedAt           DateTime             @updatedAt @db.Timestamptz(3)
   user                User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
@@ -162,10 +175,105 @@ model ProviderProfile {
   documents           ProviderDocument[]
   wallet              ProviderWallet?
   subscription        ProviderSubscription?
+  sessions            ProviderSession[]
+  services            ProviderService[]
+  verticals           ProviderVertical[]
+  providerSkills      ProviderSkill[]
 
   @@index([verificationStatus, available])
   @@index([verificationStatus, workStatus])
   @@map("provider_profiles")
+}
+
+model ServiceVertical {
+  id          String            @id @default(uuid()) @db.Uuid
+  code        String            @unique @db.VarChar(40)
+  label       String            @db.VarChar(100)
+  hint        String?           @db.VarChar(240)
+  sortOrder   Int               @default(0)
+  status      CatalogItemStatus @default(ACTIVE)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @db.Timestamptz(3)
+  jobTypes    ServiceJobType[]
+  providers   ProviderVertical[]
+
+  @@index([status, sortOrder])
+  @@map("service_verticals")
+}
+
+model ServiceJobType {
+  id          String            @id @default(uuid()) @db.Uuid
+  verticalId  String            @db.Uuid
+  code        String            @unique @db.VarChar(40)
+  label       String            @db.VarChar(100)
+  hint        String?           @db.VarChar(240)
+  legacyValue String?           @db.VarChar(40)
+  sortOrder   Int               @default(0)
+  status      CatalogItemStatus @default(ACTIVE)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @db.Timestamptz(3)
+  vertical    ServiceVertical   @relation(fields: [verticalId], references: [id], onDelete: Restrict)
+  skills      ProviderSkill[]
+  services    ProviderService[]
+
+  @@index([verticalId, status, sortOrder])
+  @@map("service_job_types")
+}
+
+model ProviderVertical {
+  id         String          @id @default(uuid()) @db.Uuid
+  providerId String          @db.Uuid
+  verticalId String          @db.Uuid
+  createdAt  DateTime        @default(now()) @db.Timestamptz(3)
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  vertical   ServiceVertical @relation(fields: [verticalId], references: [id], onDelete: Restrict)
+
+  @@unique([providerId, verticalId])
+  @@index([verticalId])
+  @@map("provider_verticals")
+}
+
+model ProviderSkill {
+  id         String          @id @default(uuid()) @db.Uuid
+  providerId String          @db.Uuid
+  jobTypeId  String          @db.Uuid
+  createdAt  DateTime        @default(now()) @db.Timestamptz(3)
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  jobType    ServiceJobType  @relation(fields: [jobTypeId], references: [id], onDelete: Restrict)
+
+  @@unique([providerId, jobTypeId])
+  @@index([jobTypeId])
+  @@map("provider_skills")
+}
+
+model ProviderSession {
+  id         String         @id @default(uuid()) @db.Uuid
+  providerId String         @db.Uuid
+  tokenHash  String         @unique @db.VarChar(64)
+  expiresAt  DateTime       @db.Timestamptz(3)
+  createdAt  DateTime       @default(now()) @db.Timestamptz(3)
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@index([providerId, expiresAt])
+  @@map("provider_sessions")
+}
+
+model ProviderService {
+  id          String          @id @default(uuid()) @db.Uuid
+  providerId  String          @db.Uuid
+  jobTypeId   String?         @db.Uuid
+  name        String          @db.VarChar(100)
+  description String?         @db.Text
+  priceRsd    Decimal         @db.Decimal(12, 2)
+  active      Boolean         @default(true)
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime        @updatedAt @db.Timestamptz(3)
+  provider    ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  jobType     ServiceJobType? @relation(fields: [jobTypeId], references: [id], onDelete: SetNull)
+
+  @@index([providerId, active])
+  @@index([jobTypeId, active])
+  @@map("provider_services")
 }
 
 model ProviderWallet {
@@ -228,6 +336,7 @@ model RoadsideRequest {
   etaMinutes             Int
   completionPinHash      String?             @db.VarChar(255)
   completionPinExpiresAt DateTime?           @db.Timestamptz(3)
+  matchingExpiresAt      DateTime?           @db.Timestamptz(3)
   createdAt              DateTime            @default(now()) @db.Timestamptz(3)
   updatedAt              DateTime            @updatedAt @db.Timestamptz(3)
   customer               User                @relation("RequestCustomer", fields: [customerId], references: [id], onDelete: Restrict)

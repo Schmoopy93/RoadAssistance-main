@@ -1,4 +1,5 @@
 import type { Request, Response, Router } from "express";
+import { getProviderAvatar } from "../../infrastructure/avatar-store.js";
 import type { Server } from "socket.io";
 import { getStore } from "../../infrastructure/store.js";
 import {
@@ -30,6 +31,7 @@ import {
   InvalidTransitionError,
   type AssistanceRequestStatus,
 } from "../../domain/request-state-machine.js";
+import { etaFromDistanceKm, haversineKm, roundKm } from "../../domain/geo.js";
 import * as wallet from "../../domain/wallet.service.js";
 import { acceptSchema, completionSchema, requestSchema } from "../schemas.js";
 
@@ -38,20 +40,7 @@ const DEMO_CUSTOMER_ID =
   "00000000-0000-4000-8000-000000000001";
 const MATCHING_TIMEOUT_MS = 60_000;
 
-type OpenMatching = { id: string; createdAt: number };
-const openMatching: OpenMatching[] = [];
-
-function trackOpenMatching(id: string): void {
-  openMatching.unshift({ id, createdAt: Date.now() });
-  if (openMatching.length > 50) openMatching.length = 50;
-}
-
-function getOpenMatchingRequests(): OpenMatching[] {
-  const cutoff = Date.now() - MATCHING_TIMEOUT_MS;
-  return openMatching.filter((item) => item.createdAt >= cutoff);
-}
-
-function scheduleMatchingTimeout(requestId: string, io: Server): void {
+function scheduleMatchingTimeout(requestId: string, io: Server, delayMs = MATCHING_TIMEOUT_MS): void {
   setTimeout(async () => {
     const store = await getStore();
     const record = await store.findRequestById(requestId);
@@ -66,12 +55,26 @@ function scheduleMatchingTimeout(requestId: string, io: Server): void {
     } catch {
       // Request already left MATCHING.
     }
-  }, MATCHING_TIMEOUT_MS);
+  }, Math.max(0, delayMs));
+}
+
+async function reconcileMatchingTimeouts(io: Server): Promise<void> {
+  const store = await getStore();
+  const requests = await store.listMatchingRequests();
+  for (const request of requests) {
+    const remainingMs = request.matchingExpiresAt
+      ? request.matchingExpiresAt.getTime() - Date.now()
+      : MATCHING_TIMEOUT_MS;
+    scheduleMatchingTimeout(request.id, io, remainingMs);
+  }
 }
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
 
 export function registerRequestRoutes(router: Router, io: Server): void {
+  void reconcileMatchingTimeouts(io).catch((error) => {
+    console.warn("[requests] Failed to restore matching timeouts:", (error as Error).message);
+  });
 
   // POST /api/v1/requests — create new request
   router.post("/api/v1/requests", async (req: Request, res: Response) => {
@@ -80,7 +83,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       return res.status(400).json({ error: "Invalid request input", details: parsed.error.flatten() });
     }
 
-    const { category, description, location, customerId } = parsed.data;
+    const { category, description, location, customerId, providerId, serviceId } = parsed.data;
     const resolvedCustomerId = customerId ?? DEMO_CUSTOMER_ID;
 
     if (customerId) {
@@ -97,9 +100,31 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
     }
 
+    const store = await getStore();
+    const directProvider = providerId ? await store.findProviderById(providerId) : null;
+    const directService = providerId && serviceId
+      ? (await store.listProviderServices(providerId)).find((service) =>
+          service.id === serviceId && service.active
+        )
+      : null;
+
+    if (providerId || serviceId) {
+      if (!providerId || !serviceId || !directProvider || !directService) {
+        return res.status(404).json({ error: "Selected provider or service not found" });
+      }
+      if (
+        directProvider.verificationStatus !== "VERIFIED" ||
+        directProvider.workStatus !== "ONLINE_AVAILABLE"
+      ) {
+        return res.status(409).json({ error: "Selected provider is currently unavailable" });
+      }
+    }
+
     let breakdown;
     try {
-      ({ breakdown } = getPriceQuote(category, location.latitude, location.longitude));
+      if (!directService) {
+        ({ breakdown } = getPriceQuote(category, location.latitude, location.longitude));
+      }
     } catch (error) {
       if (error instanceof Error && error.name === "UnknownInterventionCodeError") {
         return res.status(422).json({ error: error.message });
@@ -108,28 +133,64 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     }
 
     const matchingExpiresAt = new Date(Date.now() + MATCHING_TIMEOUT_MS);
-    const store = await getStore();
+    const quoteAmount = directService?.priceRsd ?? breakdown!.totalRsd;
+    const etaMinutes = directProvider
+      ? etaFromDistanceKm(haversineKm(
+          directProvider.latitude,
+          directProvider.longitude,
+          location.latitude,
+          location.longitude
+        ))
+      : breakdown!.etaMinutes;
     const record = await store.createRequest({
       customerId: resolvedCustomerId,
       category,
       description,
       latitude: location.latitude,
       longitude: location.longitude,
-      quoteAmount: breakdown.totalRsd,
+      providerId: directProvider?.id,
+      quoteAmount,
       currency: "RSD",
-      etaMinutes: breakdown.etaMinutes,
+      etaMinutes,
       status: "MATCHING",
       matchingExpiresAt,
     });
 
+    if (directProvider && directService) {
+      const offer = await store.createProviderOffer(record.id, directProvider.id, matchingExpiresAt);
+      io.emit("request.offer", {
+        offerId: offer.id,
+        requestId: record.id,
+        providerId: directProvider.id,
+        providerName: directProvider.name,
+        service: {
+          id: directService.id,
+          name: directService.name,
+          priceRsd: directService.priceRsd,
+        },
+        location: { latitude: record.latitude, longitude: record.longitude },
+        expiresAt: matchingExpiresAt.toISOString(),
+      });
+      scheduleMatchingTimeout(record.id, io);
+      return res.status(201).json({
+        id: record.id,
+        status: record.status,
+        offerId: offer.id,
+        providerId: directProvider.id,
+        service: directService,
+        quote: { amount: quoteAmount, currency: "RSD", etaMinutes },
+        expiresAt: matchingExpiresAt.toISOString(),
+        autoDispatch: false,
+      });
+    }
+
     const eligible = await store.findVerifiedAvailableProviders();
     const eligibleForCategory = eligible.filter((p) => canAcceptCategory(p, category));
-    trackOpenMatching(record.id);
     io.emit("request.created", {
       requestId: record.id,
       category: record.category,
       location: { latitude: record.latitude, longitude: record.longitude },
-      quote: { amount: breakdown.totalRsd, currency: "RSD", etaMinutes: breakdown.etaMinutes },
+      quote: { amount: quoteAmount, currency: "RSD", etaMinutes },
       eligibleProviderCount: eligibleForCategory.length,
     });
 
@@ -139,11 +200,11 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     return res.status(201).json({
       id: record.id,
       status: record.status,
-      quote: { amount: breakdown.totalRsd, currency: "RSD", etaMinutes: breakdown.etaMinutes },
+      quote: { amount: quoteAmount, currency: "RSD", etaMinutes },
       breakdown: {
-        zone: breakdown.zone,
-        isNight: breakdown.isNight,
-        surchargeNote: breakdown.surchargeNote ?? null,
+        zone: breakdown!.zone,
+        isNight: breakdown!.isNight,
+        surchargeNote: breakdown!.surchargeNote ?? null,
       },
       eligibleProviderCount: eligibleForCategory.length,
       expiresAt: matchingExpiresAt.toISOString(),
@@ -154,22 +215,16 @@ export function registerRequestRoutes(router: Router, io: Server): void {
   // GET /api/v1/requests/open/matching — helper inbox (before :id)
   router.get("/api/v1/requests/open/matching", async (_req: Request, res: Response) => {
     const store = await getStore();
-    const fresh = [];
-    for (const item of getOpenMatchingRequests()) {
-      const record = await store.findRequestById(item.id);
-      if (record && record.status === "MATCHING") {
-        fresh.push({
-          id: record.id,
-          category: record.category,
-          quoteAmount: record.quoteAmount,
-          currency: record.currency,
-          etaMinutes: record.etaMinutes,
-          latitude: record.latitude,
-          longitude: record.longitude,
-          createdAt: record.createdAt,
-        });
-      }
-    }
+    const fresh = (await store.listMatchingRequests()).map((record) => ({
+      id: record.id,
+      category: record.category,
+      quoteAmount: record.quoteAmount,
+      currency: record.currency,
+      etaMinutes: record.etaMinutes,
+      latitude: record.latitude,
+      longitude: record.longitude,
+      createdAt: record.createdAt,
+    }));
     return res.json({ requests: fresh });
   });
 
@@ -200,6 +255,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         ? {
             id: provider.id,
             name: provider.name,
+            avatarUrl: (await getProviderAvatar(provider.id)) ?? provider.avatarUrl ?? null,
             ratingAverage: provider.ratingAverage,
             type: provider.type,
             workStatus: provider.workStatus,
@@ -228,8 +284,22 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
       const provider = await store.findProviderById(parsed.data.providerId);
       if (!provider) return res.status(404).json({ error: "Provider not found" });
+      const pendingOffer = await store.findPendingOffer(record.id, provider.id);
+      const isDirectOffer = Boolean(pendingOffer);
+      if (record.providerId && record.providerId !== provider.id) {
+        return res.status(403).json({ error: "This request was sent to another provider" });
+      }
       try {
-        assertCanAcceptRequest(provider, record.category);
+        if (isDirectOffer) {
+          if (
+            provider.verificationStatus !== "VERIFIED" ||
+            provider.workStatus !== "ONLINE_AVAILABLE"
+          ) {
+            return res.status(403).json({ error: "Provider is not available" });
+          }
+        } else {
+          assertCanAcceptRequest(provider, record.category);
+        }
       } catch (error) {
         if (
           error instanceof ProviderNotVerifiedError ||
@@ -242,8 +312,8 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
 
       try {
-        await wallet.grantWelcomeBonus(provider.userId);
-        await wallet.reserve(provider.userId, record.id, record.quoteAmount);
+        await wallet.grantWelcomeBonus(provider.id);
+        await wallet.reserve(provider.id, record.id, record.quoteAmount);
       } catch (e) {
         if (e instanceof wallet.InsufficientCreditsError) {
           return res.status(402).json({ error: e.message });
@@ -260,8 +330,12 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       });
       if (!assigned) {
         clearCompletionPin(record.id);
-        await wallet.refund(provider.userId, record.id, record.quoteAmount).catch(() => undefined);
+        await wallet.refund(provider.id, record.id, record.quoteAmount).catch(() => undefined);
         return res.status(409).json({ error: "Request already assigned" });
+      }
+
+      if (pendingOffer) {
+        await store.updateProviderOffer(pendingOffer.id, "ACCEPTED");
       }
 
       await store.updateProvider(provider.id, {
@@ -289,6 +363,40 @@ export function registerRequestRoutes(router: Router, io: Server): void {
           ratingAverage: provider.ratingAverage,
         },
       });
+    } catch (e) {
+      if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
+      throw e;
+    }
+  });
+
+  // POST /api/v1/requests/:id/decline — provider declines a pending offer
+  router.post("/api/v1/requests/:id/decline", async (req: Request, res: Response) => {
+    const parsed = acceptSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid decline input", details: parsed.error.flatten() });
+    }
+
+    const store = await getStore();
+    const record = await store.findRequestById(String(req.params.id));
+    if (!record || record.status !== "MATCHING") {
+      return res.status(404).json({ error: "Request not found" });
+    }
+    if (record.providerId && record.providerId !== parsed.data.providerId) {
+      return res.status(403).json({ error: "This request was sent to another provider" });
+    }
+
+    const offer = await store.findPendingOffer(record.id, parsed.data.providerId);
+    if (!offer) return res.status(404).json({ error: "Offer not found" });
+
+    try {
+      const tx = transition(record.status as AssistanceRequestStatus, "CANCELLED_BY_PROVIDER");
+      await store.updateProviderOffer(offer.id, "DECLINED");
+      await store.updateRequest(record.id, { status: tx.newStatus });
+      io.emit("request.cancelled", {
+        requestId: record.id,
+        reason: "PROVIDER_DECLINED",
+      });
+      return res.json({ id: record.id, status: tx.newStatus });
     } catch (e) {
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
@@ -379,7 +487,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       if (record.providerId) {
         const provider = await store.findProviderById(record.providerId);
         if (provider) {
-          await wallet.capture(provider.userId, record.id, record.quoteAmount);
+          await wallet.capture(provider.id, record.id, record.quoteAmount);
         }
       }
 
@@ -391,17 +499,23 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         await store.updateReservation(record.id, { status: "CAPTURED", capturedAt: new Date() });
       }
 
-      // Rating
+      // Rating — updates provider.ratingAverage inside store.createRating
+      let savedRating: number | null = null;
       if (parsed.data.rating && record.providerId) {
         const provider = await store.findProviderById(record.providerId);
         if (provider) {
-          await store.createRating({
-            requestId: record.id,
-            fromUserId: record.customerId,
-            toUserId: provider.userId,
-            score: parsed.data.rating,
-            comment: parsed.data.comment,
-          });
+          try {
+            await store.createRating({
+              requestId: record.id,
+              fromUserId: record.customerId,
+              toUserId: provider.userId,
+              score: parsed.data.rating,
+              comment: parsed.data.comment,
+            });
+            savedRating = parsed.data.rating;
+          } catch {
+            // Completion must succeed even if rating persistence fails.
+          }
         }
       }
 
@@ -415,12 +529,70 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
 
       clearCompletionPin(record.id);
-      io.emit("request.completed", { requestId: record.id });
+      io.emit("request.completed", { requestId: record.id, capturedAmount: record.quoteAmount });
+      return res.json({
+        id: record.id,
+        status: tx.newStatus,
+        capturedAmount: record.quoteAmount,
+        rating: savedRating,
+      });
+    } catch (e) {
+      if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
+      throw e;
+    }
+  });
+
+  // POST /api/v1/requests/:id/provider-complete — provider marks job done themselves
+  router.post("/api/v1/requests/:id/provider-complete", async (req: Request, res: Response) => {
+    const store = await getStore();
+    const record = await store.findRequestById(String(req.params.id));
+    if (!record) return res.status(404).json({ error: "Request not found" });
+    if (!record.providerId) return res.status(403).json({ error: "No provider assigned" });
+
+    try {
+      const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_SELF_COMPLETED");
+
+      const provider = await store.findProviderById(record.providerId);
+      if (provider) {
+        await wallet.capture(provider.id, record.id, record.quoteAmount);
+        await store.updateProvider(provider.id, {
+          workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
+        });
+      }
+
+      await store.updateRequest(record.id, { status: tx.newStatus });
+      clearCompletionPin(record.id);
+
+      io.emit("request.completed", { requestId: record.id, capturedAmount: record.quoteAmount });
       return res.json({ id: record.id, status: tx.newStatus, capturedAmount: record.quoteAmount });
     } catch (e) {
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
     }
+  });
+
+  // GET /api/v1/requests/:id/location — polling fallback for provider location
+  router.get("/api/v1/requests/:id/location", async (req: Request, res: Response) => {
+    const store = await getStore();
+    const record = await store.findRequestById(String(req.params.id));
+    if (!record || !record.providerId) return res.status(404).json({ error: "Tracking not available" });
+    const provider = await store.findProviderById(record.providerId);
+    if (!provider) return res.status(404).json({ error: "Provider not found" });
+    const distanceKm = haversineKm(
+      provider.latitude,
+      provider.longitude,
+      Number(record.latitude),
+      Number(record.longitude)
+    );
+    const etaMinutes = etaFromDistanceKm(distanceKm, record.status);
+    return res.json({
+      latitude: provider.latitude,
+      longitude: provider.longitude,
+      distanceKm: roundKm(distanceKm),
+      etaMinutes,
+      status: record.status,
+      updatedAt: new Date().toISOString(),
+    });
   });
 
   // POST /api/v1/requests/:id/cancel
@@ -437,10 +609,10 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
         if (provider) {
           if (tx.refundProviderCredits) {
-            await wallet.refund(provider.userId, record.id, record.quoteAmount);
+            await wallet.refund(provider.id, record.id, record.quoteAmount);
           }
           if (tx.applyProviderPenalty) {
-            await wallet.penalty(provider.userId, record.id);
+            await wallet.penalty(provider.id, record.id);
           }
           await store.updateProvider(provider.id, {
             workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),

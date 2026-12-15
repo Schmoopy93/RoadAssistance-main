@@ -1,9 +1,15 @@
 import {
   INTERVENTION_RULES,
   resolveInterventionCode,
+  UnknownInterventionCodeError,
   type InterventionCode,
   type ProviderTier,
-} from "@pomoc-na-putu/shared";
+} from "@krecem/shared";
+import {
+  findCatalogJobType,
+  findCatalogVertical,
+  verticalCodesForJobCodes,
+} from "./catalog.service.js";
 
 export type ProviderWorkStatus =
   | "OFFLINE"
@@ -20,7 +26,7 @@ export interface FleetProviderSnapshot {
   type: ProviderTypeCode | string;
   verificationStatus: ProviderVerificationStatus;
   workStatus: ProviderWorkStatus;
-  acceptedCategories: InterventionCode[];
+  acceptedCategories: string[];
 }
 
 export class ProviderNotVerifiedError extends Error {
@@ -71,11 +77,35 @@ export function toProviderTier(type: string): ProviderTier {
     : "P2P_HELPER";
 }
 
-export function defaultCategoriesForType(type: string): InterventionCode[] {
+export function defaultCategoriesForType(type: string): string[] {
   const tier = toProviderTier(type);
   return (Object.keys(INTERVENTION_RULES) as InterventionCode[]).filter(
     (code) => INTERVENTION_RULES[code].allowedTiers.includes(tier)
   );
+}
+
+export function resolveJobTypeCode(category: string): string {
+  const catalogJob = findCatalogJobType(category);
+  if (catalogJob) return catalogJob.code;
+  return resolveInterventionCode(category);
+}
+
+export function inferProviderTypeFromJobs(jobCodes: string[]): ProviderTypeCode {
+  const verticals = verticalCodesForJobCodes(jobCodes);
+  if (verticals.some((code) => code !== "ROADSIDE")) {
+    return "PROFESSIONAL";
+  }
+  for (const code of jobCodes) {
+    try {
+      const intervention = resolveInterventionCode(code);
+      if (!INTERVENTION_RULES[intervention].allowedTiers.includes("P2P_HELPER")) {
+        return "PROFESSIONAL";
+      }
+    } catch {
+      // Non-legacy catalog codes without tier rules default to professional outside roadside P2P set.
+    }
+  }
+  return "ROADSIDE_HELPER";
 }
 
 export function isDispatchable(provider: FleetProviderSnapshot): boolean {
@@ -89,6 +119,20 @@ export function canAcceptCategory(
   provider: FleetProviderSnapshot,
   category: string
 ): boolean {
+  const catalogJob = findCatalogJobType(category);
+  if (catalogJob) {
+    try {
+      const intervention = resolveInterventionCode(catalogJob.code);
+      const tier = toProviderTier(provider.type);
+      if (!INTERVENTION_RULES[intervention].allowedTiers.includes(tier)) {
+        return false;
+      }
+    } catch (error) {
+      if (!(error instanceof UnknownInterventionCodeError)) throw error;
+    }
+    return provider.acceptedCategories.includes(catalogJob.code);
+  }
+
   const code = resolveInterventionCode(category);
   const tier = toProviderTier(provider.type);
   if (!INTERVENTION_RULES[code].allowedTiers.includes(tier)) {
@@ -132,10 +176,28 @@ export function workStatusToAvailable(status: ProviderWorkStatus): boolean {
 export function normalizeAcceptedCategories(
   type: string,
   categories: string[]
-): InterventionCode[] {
+): string[] {
   const tier = toProviderTier(type);
-  const unique = new Set<InterventionCode>();
+  const unique = new Set<string>();
   for (const raw of categories) {
+    const catalogJob = findCatalogJobType(raw);
+    if (catalogJob) {
+      if (catalogJob.status !== "ACTIVE") {
+        throw new ProviderCategoryNotAllowedError("self", catalogJob.code);
+      }
+      try {
+        const intervention = resolveInterventionCode(catalogJob.code);
+        if (!INTERVENTION_RULES[intervention].allowedTiers.includes(tier)) {
+          throw new ProviderCategoryNotAllowedError("self", catalogJob.code);
+        }
+      } catch (error) {
+        if (error instanceof ProviderCategoryNotAllowedError) throw error;
+        if (!(error instanceof UnknownInterventionCodeError)) throw error;
+      }
+      unique.add(catalogJob.code);
+      continue;
+    }
+
     const code = resolveInterventionCode(raw);
     if (!INTERVENTION_RULES[code].allowedTiers.includes(tier)) {
       throw new ProviderCategoryNotAllowedError("self", code);
@@ -143,4 +205,15 @@ export function normalizeAcceptedCategories(
     unique.add(code);
   }
   return [...unique];
+}
+
+export function normalizeVerticalCodes(
+  verticalCodes: string[] | undefined,
+  jobCodes: string[]
+): string[] {
+  const fromJobs = verticalCodesForJobCodes(jobCodes);
+  const explicit = (verticalCodes ?? [])
+    .map((code) => findCatalogVertical(code)?.code)
+    .filter((code): code is string => Boolean(code));
+  return Array.from(new Set([...explicit, ...fromJobs]));
 }

@@ -1,5 +1,5 @@
 {
-  "name": "pomoc-na-putu",
+  "name": "krecem",
   "private": true,
   "workspaces": [
     "apps/*",
@@ -9,14 +9,15 @@
     "build": "npm run build --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
     "dev": "npm run dev:web",
-    "dev:api": "npm run dev -w @pomoc-na-putu/api",
-    "dev:web": "concurrently --kill-others --names api,web \"npm run dev -w @pomoc-na-putu/api\" \"npm run dev -w @pomoc-na-putu/web\"",
-    "dev:mobile": "concurrently --kill-others --names api,mobile \"npm run dev -w @pomoc-na-putu/api\" \"npm run dev -w @pomoc-na-putu/mobile\"",
+    "dev:api": "npm run dev -w @krecem/api",
+    "dev:web": "concurrently --kill-others --names api,web \"npm run dev -w @krecem/api\" \"npm run dev -w @krecem/web\"",
+    "dev:mobile": "concurrently --kill-others --names api,mobile \"npm run dev -w @krecem/api\" \"npm run dev -w @krecem/mobile\"",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate:dev": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
-    "db:migrate:status": "prisma migrate status"
+    "db:migrate:status": "prisma migrate status",
+    "db:seed": "prisma db seed"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

@@ -3,7 +3,7 @@ import { SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } fro
 import { StatusBar } from "expo-status-bar";
 import Constants from "expo-constants";
 import * as Location from "expo-location";
-import type { Coordinates, Quote } from "@pomoc-na-putu/shared";
+import type { Coordinates, Quote } from "@krecem/shared";
 import { createRequestPayload, resolveMobileApiUrl } from "./src/api-config";
 
 const API_URL = resolveMobileApiUrl(process.env.EXPO_PUBLIC_API_URL, Constants.expoConfig?.hostUri);
@@ -73,7 +73,7 @@ export default function App() {
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="dark" />
-      <Text style={styles.brand}>PomoćNaPutu</Text>
+      <Text style={styles.brand}>Krećem</Text>
       <Text style={styles.title}>Pomoć na putu za 20 minuta.</Text>
       <View style={styles.card}>
         <Text style={styles.label}>Vrsta kvara</Text>

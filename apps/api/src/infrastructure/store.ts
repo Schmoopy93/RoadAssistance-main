@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import type { InterventionCode } from "@pomoc-na-putu/shared";
+import {
+  findCatalogJobType,
+  findCatalogVertical,
+} from "../domain/catalog.service.js";
 import {
   defaultCategoriesForType,
   workStatusToAvailable,
@@ -38,16 +41,43 @@ export interface StoredRequest {
 export interface StoredProvider {
   id: string;
   userId: string;
+  phone?: string;
   name: string;
+  bio?: string;
+  avatarUrl?: string | null;
+  serviceArea?: string;
+  passwordHash?: string;
+  createdAt?: Date;
   type: string;
   verificationStatus: "PENDING" | "VERIFIED" | "REJECTED";
   workStatus: ProviderWorkStatus;
-  acceptedCategories: InterventionCode[];
+  acceptedCategories: string[];
   ratingAverage: number;
   latitude: number;
   longitude: number;
   serviceRadiusKm: number;
   available: boolean;
+}
+
+export interface StoredProviderService {
+  id: string;
+  providerId: string;
+  jobTypeId?: string;
+  name: string;
+  description?: string;
+  priceRsd: number;
+  active: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface StoredProviderOffer {
+  id: string;
+  requestId: string;
+  providerId: string;
+  status: "SENT" | "ACCEPTED" | "DECLINED" | "EXPIRED";
+  expiresAt: Date;
+  createdAt: Date;
 }
 
 export interface StoredReservation {
@@ -72,6 +102,7 @@ export interface StoredRating {
 export interface IStore {
   createRequest(data: Omit<StoredRequest, "id" | "createdAt" | "updatedAt">): Promise<StoredRequest>;
   findRequestById(id: string): Promise<StoredRequest | null>;
+  listMatchingRequests(): Promise<StoredRequest[]>;
   updateRequest(id: string, data: Partial<StoredRequest>): Promise<StoredRequest>;
   tryAssignProvider(
     id: string,
@@ -82,6 +113,20 @@ export interface IStore {
   findVerifiedAvailableProviders(): Promise<StoredProvider[]>;
   listProviders(): Promise<StoredProvider[]>;
   findProviderById(id: string): Promise<StoredProvider | null>;
+  findProviderByPhone(phone: string): Promise<StoredProvider | null>;
+  listRequestsForProvider(providerId: string): Promise<StoredRequest[]>;
+  createProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+  replaceProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+  findProviderBySessionToken(tokenHash: string): Promise<StoredProvider | null>;
+  deleteProviderSession(tokenHash: string): Promise<void>;
+  listProviderServices(providerId: string): Promise<StoredProviderService[]>;
+  createProviderService(data: Omit<StoredProviderService, "id" | "createdAt" | "updatedAt"> & { jobTypeCode?: string }): Promise<StoredProviderService>;
+  updateProviderService(providerId: string, serviceId: string, data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "active">>): Promise<StoredProviderService | null>;
+  deleteProviderService(providerId: string, serviceId: string): Promise<boolean>;
+  createProviderOffer(requestId: string, providerId: string, expiresAt: Date): Promise<StoredProviderOffer>;
+  findPendingOffer(requestId: string, providerId: string): Promise<StoredProviderOffer | null>;
+  listPendingOffersForProvider(providerId: string): Promise<Array<StoredProviderOffer & { request: StoredRequest }>>;
+  updateProviderOffer(offerId: string, status: StoredProviderOffer["status"]): Promise<StoredProviderOffer>;
   createProvider(
     data: Omit<StoredProvider, "id" | "available"> & { id?: string }
   ): Promise<StoredProvider>;
@@ -103,6 +148,7 @@ class InMemoryStore implements IStore {
       id: "provider-1",
       userId: "user-p1",
       name: "Marko Pomoć",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
       type: "ROADSIDE_HELPER",
       verificationStatus: "VERIFIED",
       workStatus: "ONLINE_AVAILABLE",
@@ -117,6 +163,7 @@ class InMemoryStore implements IStore {
       id: "provider-2",
       userId: "user-p2",
       name: "AutoMaster Beograd",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
       type: "PROFESSIONAL",
       verificationStatus: "VERIFIED",
       workStatus: "ONLINE_AVAILABLE",
@@ -131,6 +178,7 @@ class InMemoryStore implements IStore {
       id: "provider-3",
       userId: "user-p3",
       name: "Brza Pomoć NS",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
       type: "ROADSIDE_HELPER",
       verificationStatus: "PENDING",
       workStatus: "OFFLINE",
@@ -144,6 +192,22 @@ class InMemoryStore implements IStore {
   ]);
   private reservations = new Map<string, StoredReservation>();
   private ratings = new Map<string, StoredRating>();
+  private providerSessions = new Map<string, { providerId: string; expiresAt: Date }>();
+  private providerServices = new Map<string, StoredProviderService>();
+  private providerOffers = new Map<string, StoredProviderOffer>();
+
+  constructor() {
+    const now = new Date();
+    const demoServices: Array<Omit<StoredProviderService, "createdAt" | "updatedAt"> & { id: string }> = [
+      { id: "service-1a", providerId: "provider-1", name: "Paljenje akumulatora", description: "Start na kablove", priceRsd: 2000, active: true },
+      { id: "service-1b", providerId: "provider-1", name: "Zamena gume", description: "Zamena ili krpljenje", priceRsd: 2500, active: true },
+      { id: "service-2a", providerId: "provider-2", name: "Šlep služba", description: "Prevoz do servisa", priceRsd: 5500, active: true },
+      { id: "service-2b", providerId: "provider-2", name: "Mehaničar na terenu", description: "Hitna dijagnostika", priceRsd: 4500, active: true },
+    ];
+    for (const service of demoServices) {
+      this.providerServices.set(service.id, { ...service, createdAt: now, updatedAt: now });
+    }
+  }
 
   async createRequest(data: Omit<StoredRequest, "id" | "createdAt" | "updatedAt">): Promise<StoredRequest> {
     const record: StoredRequest = { ...data, id: randomUUID(), createdAt: new Date(), updatedAt: new Date() };
@@ -153,6 +217,16 @@ class InMemoryStore implements IStore {
 
   async findRequestById(id: string): Promise<StoredRequest | null> {
     return this.requests.get(id) ?? null;
+  }
+
+  async listMatchingRequests(): Promise<StoredRequest[]> {
+    const now = Date.now();
+    return [...this.requests.values()].filter(
+      (request) =>
+        request.status === "MATCHING" &&
+        !request.providerId &&
+        (!request.matchingExpiresAt || request.matchingExpiresAt.getTime() > now)
+    );
   }
 
   async updateRequest(id: string, data: Partial<StoredRequest>): Promise<StoredRequest> {
@@ -197,6 +271,110 @@ class InMemoryStore implements IStore {
     return this.providers.get(id) ?? null;
   }
 
+  async findProviderByPhone(phone: string): Promise<StoredProvider | null> {
+    return [...this.providers.values()].find((provider) => provider.phone === phone) ?? null;
+  }
+
+  async listRequestsForProvider(providerId: string): Promise<StoredRequest[]> {
+    return [...this.requests.values()]
+      .filter((request) => request.providerId === providerId)
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+  }
+
+  async createProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+    this.providerSessions.set(tokenHash, { providerId, expiresAt });
+  }
+
+  async replaceProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+    for (const [existingToken, session] of this.providerSessions) {
+      if (session.providerId === providerId) this.providerSessions.delete(existingToken);
+    }
+    this.providerSessions.set(tokenHash, { providerId, expiresAt });
+  }
+
+  async findProviderBySessionToken(tokenHash: string): Promise<StoredProvider | null> {
+    const session = this.providerSessions.get(tokenHash);
+    if (!session || session.expiresAt.getTime() <= Date.now()) {
+      if (session) this.providerSessions.delete(tokenHash);
+      return null;
+    }
+    return this.providers.get(session.providerId) ?? null;
+  }
+
+  async deleteProviderSession(tokenHash: string): Promise<void> {
+    this.providerSessions.delete(tokenHash);
+  }
+
+  async listProviderServices(providerId: string): Promise<StoredProviderService[]> {
+    return [...this.providerServices.values()]
+      .filter((service) => service.providerId === providerId)
+      .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
+  }
+
+  async createProviderService(
+    data: Omit<StoredProviderService, "id" | "createdAt" | "updatedAt"> & { jobTypeCode?: string }
+  ): Promise<StoredProviderService> {
+    const now = new Date();
+    const jobTypeId = data.jobTypeId
+      ?? (data.jobTypeCode ? findCatalogJobType(data.jobTypeCode)?.id : undefined);
+    const { jobTypeCode: _jobTypeCode, ...rest } = data;
+    const service = { ...rest, jobTypeId, id: randomUUID(), createdAt: now, updatedAt: now };
+    this.providerServices.set(service.id, service);
+    return service;
+  }
+
+  async updateProviderService(providerId: string, serviceId: string, data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "active">>): Promise<StoredProviderService | null> {
+    const existing = this.providerServices.get(serviceId);
+    if (!existing || existing.providerId !== providerId) return null;
+    const updated = { ...existing, ...data, updatedAt: new Date() };
+    this.providerServices.set(serviceId, updated);
+    return updated;
+  }
+
+  async deleteProviderService(providerId: string, serviceId: string): Promise<boolean> {
+    const existing = this.providerServices.get(serviceId);
+    if (!existing || existing.providerId !== providerId) return false;
+    return this.providerServices.delete(serviceId);
+  }
+
+  async createProviderOffer(requestId: string, providerId: string, expiresAt: Date): Promise<StoredProviderOffer> {
+    const offer: StoredProviderOffer = {
+      id: randomUUID(),
+      requestId,
+      providerId,
+      status: "SENT",
+      expiresAt,
+      createdAt: new Date(),
+    };
+    this.providerOffers.set(offer.id, offer);
+    return offer;
+  }
+
+  async findPendingOffer(requestId: string, providerId: string): Promise<StoredProviderOffer | null> {
+    const offer = [...this.providerOffers.values()].find(
+      (item) => item.requestId === requestId &&
+        item.providerId === providerId &&
+        item.status === "SENT" &&
+        item.expiresAt.getTime() > Date.now()
+    );
+    return offer ?? null;
+  }
+
+  async listPendingOffersForProvider(providerId: string): Promise<Array<StoredProviderOffer & { request: StoredRequest }>> {
+    return [...this.providerOffers.values()]
+      .filter((offer) => offer.providerId === providerId && offer.status === "SENT" && offer.expiresAt.getTime() > Date.now())
+      .map((offer) => ({ ...offer, request: this.requests.get(offer.requestId)! }))
+      .filter((offer) => Boolean(offer.request));
+  }
+
+  async updateProviderOffer(offerId: string, status: StoredProviderOffer["status"]): Promise<StoredProviderOffer> {
+    const existing = this.providerOffers.get(offerId);
+    if (!existing) throw new Error(`Offer ${offerId} not found`);
+    const updated = { ...existing, status };
+    this.providerOffers.set(offerId, updated);
+    return updated;
+  }
+
   async createProvider(
     data: Omit<StoredProvider, "id" | "available"> & { id?: string }
   ): Promise<StoredProvider> {
@@ -204,7 +382,13 @@ class InMemoryStore implements IStore {
     const record: StoredProvider = {
       id,
       userId: data.userId,
+      phone: data.phone,
       name: data.name,
+      bio: data.bio,
+      avatarUrl: data.avatarUrl ?? null,
+      serviceArea: data.serviceArea,
+      passwordHash: data.passwordHash,
+      createdAt: new Date(),
       type: data.type,
       verificationStatus: data.verificationStatus,
       workStatus: data.workStatus,
@@ -222,12 +406,15 @@ class InMemoryStore implements IStore {
   async updateProvider(id: string, data: Partial<StoredProvider>): Promise<StoredProvider> {
     const existing = this.providers.get(id);
     if (!existing) throw new Error(`Provider ${id} not found`);
-    const updated: StoredProvider = { ...existing, ...data };
-    if (data.workStatus) {
-      updated.available = workStatusToAvailable(data.workStatus);
-    } else if (typeof data.available === "boolean") {
-      updated.workStatus = data.available ? "ONLINE_AVAILABLE" : "OFFLINE";
-      updated.available = data.available;
+    const cleaned = Object.fromEntries(
+      Object.entries(data).filter(([, value]) => value !== undefined)
+    ) as Partial<StoredProvider>;
+    const updated: StoredProvider = { ...existing, ...cleaned };
+    if (cleaned.workStatus) {
+      updated.available = workStatusToAvailable(cleaned.workStatus);
+    } else if (typeof cleaned.available === "boolean") {
+      updated.workStatus = cleaned.available ? "ONLINE_AVAILABLE" : "OFFLINE";
+      updated.available = cleaned.available;
     }
     this.providers.set(id, updated);
     return updated;
@@ -252,8 +439,28 @@ class InMemoryStore implements IStore {
   }
 
   async createRating(data: Omit<StoredRating, "id">): Promise<StoredRating> {
+    const existingForRequest = [...this.ratings.values()].find(
+      (entry) => entry.requestId === data.requestId && entry.fromUserId === data.fromUserId
+    );
+    if (existingForRequest) {
+      return existingForRequest;
+    }
+
     const record: StoredRating = { ...data, id: randomUUID() };
     this.ratings.set(record.id, record);
+
+    const scores = [...this.ratings.values()]
+      .filter((entry) => entry.toUserId === data.toUserId)
+      .map((entry) => entry.score);
+    if (scores.length > 0) {
+      const average = Math.round((scores.reduce((sum, score) => sum + score, 0) / scores.length) * 10) / 10;
+      const provider = [...this.providers.values()].find((item) => item.userId === data.toUserId);
+      if (provider) {
+        provider.ratingAverage = average;
+        this.providers.set(provider.id, provider);
+      }
+    }
+
     return record;
   }
 }
@@ -284,10 +491,12 @@ class PrismaStore implements IStore {
         description: data.description,
         latitude: data.latitude,
         longitude: data.longitude,
+        providerId: data.providerId,
         quoteAmount: data.quoteAmount,
         currency: data.currency,
         etaMinutes: data.etaMinutes,
-        status: data.status as import("../generated/prisma/client.js").RequestStatus
+        status: data.status as import("../generated/prisma/client.js").RequestStatus,
+        matchingExpiresAt: data.matchingExpiresAt,
       }
     });
     return this.mapRequest(r);
@@ -298,6 +507,21 @@ class PrismaStore implements IStore {
     return r ? this.mapRequest(r) : null;
   }
 
+  async listMatchingRequests(): Promise<StoredRequest[]> {
+    const requests = await this.prisma.roadsideRequest.findMany({
+      where: {
+        status: "MATCHING",
+        providerId: null,
+        OR: [
+          { matchingExpiresAt: null },
+          { matchingExpiresAt: { gt: new Date() } },
+        ],
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    return requests.map((request) => this.mapRequest(request));
+  }
+
   async updateRequest(id: string, data: Partial<StoredRequest>): Promise<StoredRequest> {
     const r = await this.prisma.roadsideRequest.update({
       where: { id },
@@ -306,6 +530,7 @@ class PrismaStore implements IStore {
         providerId: data.providerId,
         completionPinHash: data.completionPinHash,
         completionPinExpiresAt: data.completionPinExpiresAt,
+        matchingExpiresAt: data.matchingExpiresAt,
       }
     });
     return this.mapRequest(r);
@@ -316,17 +541,22 @@ class PrismaStore implements IStore {
     providerId: string,
     extras: Partial<Pick<StoredRequest, "completionPinHash" | "completionPinExpiresAt" | "status">> = {}
   ): Promise<StoredRequest | null> {
-    const rows = await this.prisma.roadsideRequest.updateMany({
-      where: { id, status: "MATCHING" },
-      data: {
-        status: (extras.status ?? "ASSIGNED") as import("../generated/prisma/client.js").RequestStatus,
-        providerId,
-        completionPinHash: extras.completionPinHash,
-        completionPinExpiresAt: extras.completionPinExpiresAt,
-      }
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.roadsideRequest.updateMany({
+        where: { id, status: "MATCHING" },
+        data: {
+          status: (extras.status ?? "ASSIGNED") as import("../generated/prisma/client.js").RequestStatus,
+          providerId,
+          completionPinHash: extras.completionPinHash,
+          completionPinExpiresAt: extras.completionPinExpiresAt,
+        }
+      });
+      if (rows.count === 0) return null;
+
+      await tx.assignment.create({ data: { requestId: id, providerId } });
+      const request = await tx.roadsideRequest.findUnique({ where: { id } });
+      return request ? this.mapRequest(request) : null;
     });
-    if (rows.count === 0) return null;
-    return this.findRequestById(id);
   }
 
   async findVerifiedAvailableProviders(): Promise<StoredProvider[]> {
@@ -335,6 +565,7 @@ class PrismaStore implements IStore {
         verificationStatus: "VERIFIED",
         workStatus: "ONLINE_AVAILABLE",
       },
+      orderBy: { createdAt: "desc" },
       include: { user: true }
     });
     return providers.map(p => this.mapProvider(p));
@@ -353,6 +584,157 @@ class PrismaStore implements IStore {
     return p ? this.mapProvider(p) : null;
   }
 
+  async findProviderByPhone(phone: string): Promise<StoredProvider | null> {
+    const provider = await this.prisma.providerProfile.findFirst({
+      where: { user: { phone } },
+      include: { user: true },
+    });
+    return provider ? this.mapProvider(provider) : null;
+  }
+
+  async listRequestsForProvider(providerId: string): Promise<StoredRequest[]> {
+    const requests = await this.prisma.roadsideRequest.findMany({
+      where: { providerId },
+      orderBy: { createdAt: "desc" },
+    });
+    return requests.map((request) => this.mapRequest(request));
+  }
+
+  async createProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+    await this.prisma.providerSession.create({
+      data: { providerId, tokenHash, expiresAt },
+    });
+  }
+
+  async replaceProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+    await this.prisma.$transaction([
+      this.prisma.providerSession.deleteMany({ where: { providerId } }),
+      this.prisma.providerSession.create({ data: { providerId, tokenHash, expiresAt } }),
+    ]);
+  }
+
+  async findProviderBySessionToken(tokenHash: string): Promise<StoredProvider | null> {
+    const session = await this.prisma.providerSession.findUnique({
+      where: { tokenHash },
+      include: { provider: { include: { user: true } } },
+    });
+    if (!session || session.expiresAt.getTime() <= Date.now()) {
+      if (session) {
+        await this.prisma.providerSession.delete({ where: { tokenHash } });
+      }
+      return null;
+    }
+    return this.mapProvider(session.provider);
+  }
+
+  async deleteProviderSession(tokenHash: string): Promise<void> {
+    await this.prisma.providerSession.deleteMany({ where: { tokenHash } });
+  }
+
+  async listProviderServices(providerId: string): Promise<StoredProviderService[]> {
+    const services = await this.prisma.providerService.findMany({
+      where: { providerId },
+      orderBy: { createdAt: "desc" },
+    });
+    return services.map((service) => this.mapProviderService(service));
+  }
+
+  async createProviderService(
+    data: Omit<StoredProviderService, "id" | "createdAt" | "updatedAt"> & { jobTypeCode?: string }
+  ): Promise<StoredProviderService> {
+    let jobTypeId = data.jobTypeId;
+    if (!jobTypeId && data.jobTypeCode) {
+      const catalogDb = this.prisma as typeof this.prisma & {
+        serviceJobType?: {
+          findUnique: (args: unknown) => Promise<{ id: string } | null>;
+        };
+      };
+      const row = catalogDb.serviceJobType
+        ? await catalogDb.serviceJobType.findUnique({
+            where: { code: data.jobTypeCode },
+            select: { id: true },
+          }).catch(() => null)
+        : null;
+      jobTypeId = row?.id;
+    }
+    const service = await this.prisma.providerService.create({
+      data: {
+        providerId: data.providerId,
+        name: data.name,
+        description: data.description,
+        priceRsd: data.priceRsd,
+        active: data.active,
+        ...(jobTypeId ? { jobTypeId } : {}),
+      } as Parameters<typeof this.prisma.providerService.create>[0]["data"],
+    });
+    return this.mapProviderService(service);
+  }
+
+  async updateProviderService(providerId: string, serviceId: string, data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "active">>): Promise<StoredProviderService | null> {
+    const existing = await this.prisma.providerService.findFirst({
+      where: { id: serviceId, providerId },
+    });
+    if (!existing) return null;
+    const service = await this.prisma.providerService.update({
+      where: { id: serviceId },
+      data,
+    });
+    return this.mapProviderService(service);
+  }
+
+  async deleteProviderService(providerId: string, serviceId: string): Promise<boolean> {
+    const deleted = await this.prisma.providerService.deleteMany({
+      where: { id: serviceId, providerId },
+    });
+    return deleted.count > 0;
+  }
+
+  async createProviderOffer(requestId: string, providerId: string, expiresAt: Date): Promise<StoredProviderOffer> {
+    const offer = await this.prisma.providerOffer.create({
+      data: { requestId, providerId, expiresAt },
+    });
+    return this.mapProviderOffer(offer);
+  }
+
+  async findPendingOffer(requestId: string, providerId: string): Promise<StoredProviderOffer | null> {
+    const offer = await this.prisma.providerOffer.findFirst({
+      where: {
+        requestId,
+        providerId,
+        status: "SENT",
+        expiresAt: { gt: new Date() },
+      },
+    });
+    return offer ? this.mapProviderOffer(offer) : null;
+  }
+
+  async listPendingOffersForProvider(providerId: string): Promise<Array<StoredProviderOffer & { request: StoredRequest }>> {
+    const offers = await this.prisma.providerOffer.findMany({
+      where: {
+        providerId,
+        status: "SENT",
+        expiresAt: { gt: new Date() },
+      },
+      include: { request: true },
+      orderBy: { sentAt: "desc" },
+    });
+    return offers.map((offer) => ({
+      ...this.mapProviderOffer(offer),
+      request: this.mapRequest(offer.request),
+    }));
+  }
+
+  async updateProviderOffer(offerId: string, status: StoredProviderOffer["status"]): Promise<StoredProviderOffer> {
+    const offer = await this.prisma.providerOffer.update({
+      where: { id: offerId },
+      data: {
+        status: status as import("../generated/prisma/client.js").OfferStatus,
+        respondedAt: new Date(),
+      },
+    });
+    return this.mapProviderOffer(offer);
+  }
+
   async createProvider(
     data: Omit<StoredProvider, "id" | "available"> & { id?: string }
   ): Promise<StoredProvider> {
@@ -363,14 +745,19 @@ class PrismaStore implements IStore {
         id: userId,
         role: "PROVIDER",
         status: "ACTIVE",
-        phone: data.name.startsWith("+") ? data.name : undefined,
+        phone: data.phone,
       },
-      update: { role: "PROVIDER" },
+      update: { role: "PROVIDER", phone: data.phone },
     });
     const created = await this.prisma.providerProfile.create({
       data: {
         id: data.id,
         userId,
+        name: data.name,
+        bio: data.bio,
+        avatarUrl: data.avatarUrl ?? undefined,
+        serviceArea: data.serviceArea,
+        passwordHash: data.passwordHash,
         type: data.type as import("../generated/prisma/client.js").ProviderType,
         skills: data.acceptedCategories,
         serviceRadiusKm: data.serviceRadiusKm,
@@ -378,18 +765,13 @@ class PrismaStore implements IStore {
         workStatus: data.workStatus as import("../generated/prisma/client.js").ProviderWorkStatus,
         ratingAverage: data.ratingAverage,
         available: workStatusToAvailable(data.workStatus),
+        latitude: data.latitude,
+        longitude: data.longitude,
       },
       include: { user: true },
     });
-    const mapped = this.mapProvider(created);
-    return {
-      ...mapped,
-      name: data.name,
-      latitude: data.latitude,
-      longitude: data.longitude,
-      acceptedCategories: data.acceptedCategories,
-      workStatus: data.workStatus,
-    };
+    await this.syncProviderCatalogLinks(created.id, data.acceptedCategories);
+    return this.mapProvider(created);
   }
 
   async updateProvider(id: string, data: Partial<StoredProvider>): Promise<StoredProvider> {
@@ -404,11 +786,85 @@ class PrismaStore implements IStore {
         available,
         workStatus: workStatus as import("../generated/prisma/client.js").ProviderWorkStatus | undefined,
         verificationStatus: data.verificationStatus as import("../generated/prisma/client.js").VerificationStatus | undefined,
+        type: data.type as import("../generated/prisma/client.js").ProviderType | undefined,
         skills: data.acceptedCategories,
+        name: data.name,
+        bio: data.bio,
+        avatarUrl: data.avatarUrl === undefined ? undefined : data.avatarUrl,
+        serviceArea: data.serviceArea,
+        latitude: data.latitude,
+        longitude: data.longitude,
+        serviceRadiusKm: data.serviceRadiusKm,
       },
       include: { user: true }
     });
+    if (data.acceptedCategories) {
+      await this.syncProviderCatalogLinks(id, data.acceptedCategories);
+    }
     return this.mapProvider(p);
+  }
+
+  private async syncProviderCatalogLinks(providerId: string, jobCodes: string[]): Promise<void> {
+    const catalogDb = this.prisma as typeof this.prisma & {
+      serviceJobType?: {
+        findUnique: (args: unknown) => Promise<{ id: string; verticalId: string } | null>;
+      };
+      serviceVertical?: {
+        findUnique: (args: unknown) => Promise<{ id: string } | null>;
+      };
+      providerSkill?: {
+        deleteMany: (args: unknown) => Promise<unknown>;
+        createMany: (args: unknown) => Promise<unknown>;
+      };
+      providerVertical?: {
+        deleteMany: (args: unknown) => Promise<unknown>;
+        createMany: (args: unknown) => Promise<unknown>;
+      };
+    };
+
+    if (!catalogDb.serviceJobType || !catalogDb.providerSkill || !catalogDb.providerVertical) {
+      return;
+    }
+
+    const jobTypeIds: string[] = [];
+    const verticalIds = new Set<string>();
+
+    for (const code of jobCodes) {
+      const catalogJob = findCatalogJobType(code);
+      if (!catalogJob) continue;
+      const row = await catalogDb.serviceJobType.findUnique({
+        where: { code: catalogJob.code },
+        select: { id: true, verticalId: true },
+      }).catch(() => null);
+      if (!row) continue;
+      jobTypeIds.push(row.id);
+      verticalIds.add(row.verticalId);
+
+      const vertical = findCatalogVertical(catalogJob.verticalCode);
+      if (vertical && catalogDb.serviceVertical) {
+        const verticalRow = await catalogDb.serviceVertical.findUnique({
+          where: { code: vertical.code },
+          select: { id: true },
+        }).catch(() => null);
+        if (verticalRow) verticalIds.add(verticalRow.id);
+      }
+    }
+
+    await catalogDb.providerSkill.deleteMany({ where: { providerId } }).catch(() => undefined);
+    await catalogDb.providerVertical.deleteMany({ where: { providerId } }).catch(() => undefined);
+
+    if (jobTypeIds.length > 0) {
+      await catalogDb.providerSkill.createMany({
+        data: jobTypeIds.map((jobTypeId) => ({ providerId, jobTypeId })),
+        skipDuplicates: true,
+      }).catch(() => undefined);
+    }
+    if (verticalIds.size > 0) {
+      await catalogDb.providerVertical.createMany({
+        data: [...verticalIds].map((verticalId) => ({ providerId, verticalId })),
+        skipDuplicates: true,
+      }).catch(() => undefined);
+    }
   }
 
   async findReservationByRequestId(requestId: string): Promise<StoredReservation | null> {
@@ -417,8 +873,19 @@ class PrismaStore implements IStore {
   }
 
   async createReservation(requestId: string, amount: number): Promise<StoredReservation> {
+    const request = await this.prisma.roadsideRequest.findUnique({
+      where: { id: requestId },
+      select: { providerId: true },
+    });
     const r = await this.prisma.paymentReservation.create({
-      data: { requestId, amount, currency: "RSD", status: "AUTHORIZED", authorizedAt: new Date() }
+      data: {
+        requestId,
+        providerId: request?.providerId ?? undefined,
+        amount,
+        currency: "RSD",
+        status: "AUTHORIZED",
+        authorizedAt: new Date(),
+      }
     });
     return this.mapReservation(r);
   }
@@ -432,8 +899,45 @@ class PrismaStore implements IStore {
   }
 
   async createRating(data: Omit<StoredRating, "id">): Promise<StoredRating> {
+    const existing = await this.prisma.rating.findUnique({
+      where: {
+        requestId_fromUserId: {
+          requestId: data.requestId,
+          fromUserId: data.fromUserId,
+        },
+      },
+    });
+    if (existing) {
+      return {
+        id: existing.id,
+        requestId: existing.requestId,
+        fromUserId: existing.fromUserId,
+        toUserId: existing.toUserId,
+        score: existing.score,
+        comment: existing.comment ?? undefined,
+      };
+    }
+
     const r = await this.prisma.rating.create({ data });
-    return { id: r.id, requestId: r.requestId, fromUserId: r.fromUserId, toUserId: r.toUserId, score: r.score, comment: r.comment ?? undefined };
+    const aggregate = await this.prisma.rating.aggregate({
+      where: { toUserId: data.toUserId },
+      _avg: { score: true },
+    });
+    const average = aggregate._avg.score == null
+      ? data.score
+      : Math.round(Number(aggregate._avg.score) * 10) / 10;
+    await this.prisma.providerProfile.updateMany({
+      where: { userId: data.toUserId },
+      data: { ratingAverage: average },
+    });
+    return {
+      id: r.id,
+      requestId: r.requestId,
+      fromUserId: r.fromUserId,
+      toUserId: r.toUserId,
+      score: r.score,
+      comment: r.comment ?? undefined,
+    };
   }
 
   private mapRequest(r: {
@@ -450,6 +954,7 @@ class PrismaStore implements IStore {
     providerId: string | null;
     completionPinHash?: string | null;
     completionPinExpiresAt?: Date | null;
+    matchingExpiresAt?: Date | null;
     createdAt: Date;
     updatedAt: Date;
   }): StoredRequest {
@@ -462,6 +967,7 @@ class PrismaStore implements IStore {
       providerId: r.providerId ?? undefined,
       completionPinHash: r.completionPinHash ?? undefined,
       completionPinExpiresAt: r.completionPinExpiresAt ?? undefined,
+      matchingExpiresAt: r.matchingExpiresAt ?? undefined,
       createdAt: r.createdAt, updatedAt: r.updatedAt
     };
   }
@@ -472,30 +978,44 @@ class PrismaStore implements IStore {
     type: string;
     verificationStatus: string;
     workStatus?: string;
+    name: string;
+    bio?: string | null;
+    avatarUrl?: string | null;
+    serviceArea?: string | null;
+    passwordHash?: string | null;
+    createdAt: Date;
     skills?: string[];
     ratingAverage: { toNumber(): number };
     serviceRadiusKm: { toNumber(): number };
     available: boolean;
+    latitude: { toNumber(): number };
+    longitude: { toNumber(): number };
     user: { phone: string | null };
   }): StoredProvider {
     const workStatus = (p.workStatus as ProviderWorkStatus | undefined) ??
       (p.available ? "ONLINE_AVAILABLE" : "OFFLINE");
-    const acceptedCategories = (p.skills?.length
+    const acceptedCategories = p.skills?.length
       ? p.skills
-      : defaultCategoriesForType(p.type)) as InterventionCode[];
+      : defaultCategoriesForType(p.type);
     return {
       id: p.id,
       userId: p.userId,
-      name: p.user.phone ?? p.id,
+      name: p.name,
+      bio: p.bio ?? undefined,
+      avatarUrl: p.avatarUrl ?? null,
+      serviceArea: p.serviceArea ?? undefined,
+      passwordHash: p.passwordHash ?? undefined,
+      createdAt: p.createdAt,
       type: p.type,
       verificationStatus: p.verificationStatus as StoredProvider["verificationStatus"],
       workStatus,
       acceptedCategories,
       ratingAverage: p.ratingAverage.toNumber(),
-      latitude: 44.8176,
-      longitude: 20.4633,
+      latitude: p.latitude.toNumber(),
+      longitude: p.longitude.toNumber(),
       serviceRadiusKm: p.serviceRadiusKm.toNumber(),
       available: workStatusToAvailable(workStatus),
+      phone: p.user.phone ?? undefined,
     };
   }
 
@@ -504,6 +1024,48 @@ class PrismaStore implements IStore {
       id: r.id, requestId: r.requestId, amount: r.amount.toNumber(),
       currency: r.currency, status: r.status as ReservationStatus,
       authorizedAt: r.authorizedAt ?? undefined, capturedAt: r.capturedAt ?? undefined
+    };
+  }
+
+  private mapProviderService(service: {
+    id: string;
+    providerId: string;
+    jobTypeId?: string | null;
+    name: string;
+    description: string | null;
+    priceRsd: { toNumber(): number };
+    active: boolean;
+    createdAt: Date;
+    updatedAt: Date;
+  }): StoredProviderService {
+    return {
+      id: service.id,
+      providerId: service.providerId,
+      jobTypeId: service.jobTypeId ?? undefined,
+      name: service.name,
+      description: service.description ?? undefined,
+      priceRsd: service.priceRsd.toNumber(),
+      active: service.active,
+      createdAt: service.createdAt,
+      updatedAt: service.updatedAt,
+    };
+  }
+
+  private mapProviderOffer(offer: {
+    id: string;
+    requestId: string;
+    providerId: string;
+    status: string;
+    expiresAt: Date;
+    sentAt: Date;
+  }): StoredProviderOffer {
+    return {
+      id: offer.id,
+      requestId: offer.requestId,
+      providerId: offer.providerId,
+      status: offer.status as StoredProviderOffer["status"],
+      expiresAt: offer.expiresAt,
+      createdAt: offer.sentAt,
     };
   }
 }
