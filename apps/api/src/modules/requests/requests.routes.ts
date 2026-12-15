@@ -7,6 +7,7 @@ import {
   assertCanCreateCashRequest,
 } from "../../domain/auth.service.js";
 import { getPriceQuote } from "../../domain/pricing.service.js";
+import { scheduleAutoDispatch } from "../../domain/auto-dispatch.service.js";
 import {
   ProviderCategoryNotAllowedError,
   ProviderNotAvailableError,
@@ -19,11 +20,13 @@ import {
   ExpiredCompletionPinError,
   InvalidCompletionPinError,
   assertValidCompletionPin,
+  clearCompletionPin,
   generateCompletionPin,
+  peekCompletionPin,
+  rememberCompletionPin,
 } from "../../domain/completion-pin.service.js";
 import {
   transition,
-  isTerminal,
   InvalidTransitionError,
   type AssistanceRequestStatus,
 } from "../../domain/request-state-machine.js";
@@ -33,7 +36,20 @@ import { acceptSchema, completionSchema, requestSchema } from "../schemas.js";
 const DEMO_CUSTOMER_ID =
   process.env.DEMO_CUSTOMER_ID ||
   "00000000-0000-4000-8000-000000000001";
-const MATCHING_TIMEOUT_MS = 30_000;
+const MATCHING_TIMEOUT_MS = 60_000;
+
+type OpenMatching = { id: string; createdAt: number };
+const openMatching: OpenMatching[] = [];
+
+function trackOpenMatching(id: string): void {
+  openMatching.unshift({ id, createdAt: Date.now() });
+  if (openMatching.length > 50) openMatching.length = 50;
+}
+
+function getOpenMatchingRequests(): OpenMatching[] {
+  const cutoff = Date.now() - MATCHING_TIMEOUT_MS;
+  return openMatching.filter((item) => item.createdAt >= cutoff);
+}
 
 function scheduleMatchingTimeout(requestId: string, io: Server): void {
   setTimeout(async () => {
@@ -51,89 +67,6 @@ function scheduleMatchingTimeout(requestId: string, io: Server): void {
       // Request already left MATCHING.
     }
   }, MATCHING_TIMEOUT_MS);
-}
-
-// ─── Demo simulation ──────────────────────────────────────────────────────────
-
-function scheduleProviderSimulation(requestId: string, quoteAmount: number, io: Server): void {
-  const delay = 3000 + Math.random() * 4000;
-  setTimeout(async () => {
-    const store = await getStore();
-    const record = await store.findRequestById(requestId);
-    if (!record || record.status !== "MATCHING") return;
-
-    const providers = (await store.findVerifiedAvailableProviders()).filter(
-      (candidate) => canAcceptCategory(candidate, record.category)
-    );
-    if (providers.length === 0) return;
-
-    const provider = providers[Math.floor(Math.random() * providers.length)];
-
-    try {
-      await wallet.grantWelcomeBonus(provider.userId);
-      await wallet.reserve(provider.userId, requestId, quoteAmount);
-    } catch (error) {
-      console.warn(
-        `[request] Unable to reserve credits for ${requestId}:`,
-        (error as Error).message
-      );
-      return;
-    }
-
-    const pin = generateCompletionPin(requestId);
-    const tx = transition("MATCHING", "PROVIDER_ACCEPTED");
-    const assigned = await store.tryAssignProvider(requestId, provider.id, {
-      status: tx.newStatus,
-      completionPinHash: pin.pinHash,
-      completionPinExpiresAt: pin.expiresAt,
-    });
-    if (!assigned) {
-      await wallet.refund(provider.userId, requestId, quoteAmount).catch(() => undefined);
-      return;
-    }
-    await store.updateProvider(provider.id, {
-      workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
-    });
-
-    io.emit("request.accepted", {
-      requestId,
-      providerId: provider.id,
-      providerName: provider.name,
-      providerRating: provider.ratingAverage,
-      etaMinutes: record.etaMinutes,
-      completionPin: pin.pin,
-    });
-
-    // Simulate EN_ROUTE after 1s
-    setTimeout(async () => {
-      const r = await store.findRequestById(requestId);
-      if (!r || isTerminal(r.status as AssistanceRequestStatus)) return;
-      await store.updateRequest(requestId, { status: "EN_ROUTE" });
-    }, 1000);
-
-    // Simulate location ticks
-    let tick = 0;
-    const interval = setInterval(async () => {
-      tick++;
-      const current = await store.findRequestById(requestId);
-      if (!current || isTerminal(current.status as AssistanceRequestStatus)) {
-        clearInterval(interval);
-        return;
-      }
-      io.to(`request:${requestId}`).emit("tracking.location", {
-        requestId,
-        providerLocation: {
-          latitude: provider.latitude + (Math.random() - 0.5) * 0.01 * tick,
-          longitude: provider.longitude + (Math.random() - 0.5) * 0.01 * tick,
-        },
-        providerName: provider.name,
-        etaMinutes: Math.max(1, record.etaMinutes - tick * 2),
-        status: current.status,
-        updatedAt: new Date().toISOString(),
-      });
-      if (tick >= 10) clearInterval(interval);
-    }, 5000);
-  }, delay);
 }
 
 // ─── Routes ───────────────────────────────────────────────────────────────────
@@ -190,21 +123,18 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     });
 
     const eligible = await store.findVerifiedAvailableProviders();
+    const eligibleForCategory = eligible.filter((p) => canAcceptCategory(p, category));
+    trackOpenMatching(record.id);
     io.emit("request.created", {
       requestId: record.id,
       category: record.category,
       location: { latitude: record.latitude, longitude: record.longitude },
       quote: { amount: breakdown.totalRsd, currency: "RSD", etaMinutes: breakdown.etaMinutes },
-      eligibleProviderCount: eligible.length,
+      eligibleProviderCount: eligibleForCategory.length,
     });
 
     scheduleMatchingTimeout(record.id, io);
-    if (
-      process.env.NODE_ENV !== "test" &&
-      (!process.env.DATABASE_URL || process.env.DEMO_SIMULATE === "true")
-    ) {
-      scheduleProviderSimulation(record.id, breakdown.totalRsd, io);
-    }
+    scheduleAutoDispatch(record.id, breakdown.totalRsd, io);
 
     return res.status(201).json({
       id: record.id,
@@ -215,8 +145,32 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         isNight: breakdown.isNight,
         surchargeNote: breakdown.surchargeNote ?? null,
       },
+      eligibleProviderCount: eligibleForCategory.length,
       expiresAt: matchingExpiresAt.toISOString(),
+      autoDispatch: true,
     });
+  });
+
+  // GET /api/v1/requests/open/matching — helper inbox (before :id)
+  router.get("/api/v1/requests/open/matching", async (_req: Request, res: Response) => {
+    const store = await getStore();
+    const fresh = [];
+    for (const item of getOpenMatchingRequests()) {
+      const record = await store.findRequestById(item.id);
+      if (record && record.status === "MATCHING") {
+        fresh.push({
+          id: record.id,
+          category: record.category,
+          quoteAmount: record.quoteAmount,
+          currency: record.currency,
+          etaMinutes: record.etaMinutes,
+          latitude: record.latitude,
+          longitude: record.longitude,
+          createdAt: record.createdAt,
+        });
+      }
+    }
+    return res.json({ requests: fresh });
   });
 
   // GET /api/v1/requests/:id
@@ -224,7 +178,38 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     const store = await getStore();
     const record = await store.findRequestById(String(req.params.id));
     if (!record) return res.status(404).json({ error: "Request not found" });
-    return res.json(record);
+
+    const provider = record.providerId
+      ? await store.findProviderById(record.providerId)
+      : null;
+
+    return res.json({
+      id: record.id,
+      status: record.status,
+      category: record.category,
+      quoteAmount: record.quoteAmount,
+      currency: record.currency,
+      etaMinutes: record.etaMinutes,
+      latitude: record.latitude,
+      longitude: record.longitude,
+      customerId: record.customerId,
+      providerId: record.providerId,
+      matchingExpiresAt: record.matchingExpiresAt,
+      completionPin: peekCompletionPin(record.id) ?? null,
+      provider: provider
+        ? {
+            id: provider.id,
+            name: provider.name,
+            ratingAverage: provider.ratingAverage,
+            type: provider.type,
+            workStatus: provider.workStatus,
+            latitude: provider.latitude,
+            longitude: provider.longitude,
+          }
+        : null,
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt,
+    });
   });
 
   // POST /api/v1/requests/:id/accept — provider manually accepts
@@ -267,12 +252,14 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
 
       const pin = generateCompletionPin(record.id);
+      rememberCompletionPin(record.id, pin.pin);
       const assigned = await store.tryAssignProvider(record.id, provider.id, {
         status: tx.newStatus,
         completionPinHash: pin.pinHash,
         completionPinExpiresAt: pin.expiresAt,
       });
       if (!assigned) {
+        clearCompletionPin(record.id);
         await wallet.refund(provider.userId, record.id, record.quoteAmount).catch(() => undefined);
         return res.status(409).json({ error: "Request already assigned" });
       }
@@ -288,6 +275,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         providerRating: provider.ratingAverage,
         etaMinutes: record.etaMinutes,
         completionPin: pin.pin,
+        status: assigned.status,
       });
 
       return res.json({
@@ -295,6 +283,11 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         status: assigned.status,
         completionPin: pin.pin,
         completionPinExpiresAt: pin.expiresAt.toISOString(),
+        provider: {
+          id: provider.id,
+          name: provider.name,
+          ratingAverage: provider.ratingAverage,
+        },
       });
     } catch (e) {
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
@@ -421,6 +414,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         }
       }
 
+      clearCompletionPin(record.id);
       io.emit("request.completed", { requestId: record.id });
       return res.json({ id: record.id, status: tx.newStatus, capturedAmount: record.quoteAmount });
     } catch (e) {
@@ -455,6 +449,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
 
       await store.updateRequest(record.id, { status: tx.newStatus });
+      clearCompletionPin(record.id);
 
       io.emit("request.cancelled", { requestId: record.id });
       return res.json({ id: record.id, status: tx.newStatus });

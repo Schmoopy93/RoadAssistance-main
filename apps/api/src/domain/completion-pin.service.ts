@@ -1,6 +1,19 @@
 import { createHash, randomInt } from "node:crypto";
 
 const PIN_TTL_MS = 6 * 60 * 60 * 1000;
+const revealedPins = new Map<string, string>();
+
+export function rememberCompletionPin(requestId: string, pin: string): void {
+  revealedPins.set(requestId, pin);
+}
+
+export function peekCompletionPin(requestId: string): string | undefined {
+  return revealedPins.get(requestId);
+}
+
+export function clearCompletionPin(requestId: string): void {
+  revealedPins.delete(requestId);
+}
 
 export class InvalidCompletionPinError extends Error {
   constructor() {

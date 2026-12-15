@@ -438,8 +438,13 @@ let _store: IStore | null = null;
 export async function getStore(): Promise<IStore> {
   if (_store) return _store;
 
-  if (!process.env.DATABASE_URL) {
-    console.warn("[store] DATABASE_URL not set — using in-memory store (demo mode)");
+  const useDatabase =
+    process.env.USE_DATABASE === "true" && Boolean(process.env.DATABASE_URL);
+
+  if (!useDatabase) {
+    console.warn(
+      "[store] Using in-memory store (set USE_DATABASE=true and DATABASE_URL for PostgreSQL)"
+    );
     _store = new InMemoryStore();
     return _store;
   }
