@@ -5,6 +5,7 @@ import {
   OtpExpiredError,
   OtpInvalidError,
   OtpRateLimitError,
+  SmsNotConfiguredError,
   UnauthorizedSessionError,
   UserNotFoundError,
   getUser,
@@ -20,6 +21,15 @@ import {
   otpVerifySchema,
   vehicleProfileSchema,
 } from "../schemas.js";
+import { isAdminRequest } from "../../http/admin-auth.js";
+import {
+  clearCustomerSessionCookie,
+  requireCustomer,
+  setCustomerSessionCookie,
+} from "../../http/session-auth.js";
+
+const otpSendByIp = new Map<string, number>();
+const OTP_IP_COOLDOWN_MS = 5_000;
 
 function mapAuthError(error: unknown, res: Response): Response | null {
   if (error instanceof InvalidPhoneError) {
@@ -27,6 +37,9 @@ function mapAuthError(error: unknown, res: Response): Response | null {
   }
   if (error instanceof OtpRateLimitError) {
     return res.status(429).json({ error: error.message });
+  }
+  if (error instanceof SmsNotConfiguredError) {
+    return res.status(503).json({ error: error.message });
   }
   if (error instanceof OtpExpiredError || error instanceof OtpInvalidError) {
     return res.status(401).json({ error: error.message });
@@ -43,6 +56,12 @@ function mapAuthError(error: unknown, res: Response): Response | null {
   return null;
 }
 
+function clientIp(req: Request): string {
+  const forwarded = req.header("x-forwarded-for");
+  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  return req.socket.remoteAddress || "unknown";
+}
+
 export function registerAuthRoutes(router: Router): void {
   router.post("/api/v1/auth/otp/send", async (req: Request, res: Response) => {
     const parsed = otpSendSchema.safeParse(req.body);
@@ -51,6 +70,15 @@ export function registerAuthRoutes(router: Router): void {
         error: "Invalid OTP send input",
         details: parsed.error.flatten(),
       });
+    }
+
+    if (process.env.NODE_ENV !== "test") {
+      const ip = clientIp(req);
+      const last = otpSendByIp.get(ip) ?? 0;
+      if (Date.now() - last < OTP_IP_COOLDOWN_MS) {
+        return res.status(429).json({ error: "OTP send rate limit exceeded" });
+      }
+      otpSendByIp.set(ip, Date.now());
     }
 
     try {
@@ -74,7 +102,29 @@ export function registerAuthRoutes(router: Router): void {
 
     try {
       const result = await verifyOtp(parsed.data.phone, parsed.data.code);
-      return res.status(200).json(result);
+      setCustomerSessionCookie(res, result.sessionToken, result.expiresAt);
+      return res.status(200).json({
+        user: result.user,
+        vehicle: result.vehicle,
+        expiresAt: result.expiresAt.toISOString(),
+      });
+    } catch (error) {
+      const mapped = mapAuthError(error, res);
+      if (mapped) return mapped;
+      throw error;
+    }
+  });
+
+  router.delete("/api/v1/auth/session", async (_req: Request, res: Response) => {
+    clearCustomerSessionCookie(res);
+    return res.status(204).send();
+  });
+
+  router.get("/api/v1/auth/me", async (req: Request, res: Response) => {
+    try {
+      const user = await requireCustomer(req);
+      const vehicle = await getVehicleProfile(user.id);
+      return res.json({ user, vehicle });
     } catch (error) {
       const mapped = mapAuthError(error, res);
       if (mapped) return mapped;
@@ -84,6 +134,10 @@ export function registerAuthRoutes(router: Router): void {
 
   router.get("/api/v1/users/:userId", async (req: Request, res: Response) => {
     try {
+      const sessionUser = await requireCustomer(req);
+      if (sessionUser.id !== String(req.params.userId) && !isAdminRequest(req)) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
       const user = await getUser(String(req.params.userId));
       const vehicle = await getVehicleProfile(user.id);
       return res.json({ user, vehicle });
@@ -96,6 +150,10 @@ export function registerAuthRoutes(router: Router): void {
 
   router.get("/api/v1/users/:userId/vehicle", async (req: Request, res: Response) => {
     try {
+      const sessionUser = await requireCustomer(req);
+      if (sessionUser.id !== String(req.params.userId) && !isAdminRequest(req)) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
       const vehicle = await getVehicleProfile(String(req.params.userId));
       if (!vehicle) {
         return res.status(404).json({ error: "Vehicle profile not found" });
@@ -118,6 +176,10 @@ export function registerAuthRoutes(router: Router): void {
     }
 
     try {
+      const sessionUser = await requireCustomer(req);
+      if (sessionUser.id !== String(req.params.userId) && !isAdminRequest(req)) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
       const vehicle = await upsertVehicleProfile(String(req.params.userId), {
         make: parsed.data.make,
         model: parsed.data.model,
@@ -133,6 +195,10 @@ export function registerAuthRoutes(router: Router): void {
   });
 
   router.patch("/api/v1/users/:userId/status", async (req: Request, res: Response) => {
+    if (!isAdminRequest(req)) {
+      return res.status(403).json({ error: "Admin authorization required" });
+    }
+
     const parsed = accountStatusSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({

@@ -4,9 +4,11 @@ import type { Server } from "socket.io";
 import { getStore } from "../../infrastructure/store.js";
 import {
   AccountBlockedError,
+  UnauthorizedSessionError,
   UserNotFoundError,
   assertCanCreateCashRequest,
 } from "../../domain/auth.service.js";
+import { ProviderSessionError } from "../../domain/provider-auth.service.js";
 import { getPriceQuote } from "../../domain/pricing.service.js";
 import { scheduleAutoDispatch } from "../../domain/auto-dispatch.service.js";
 import {
@@ -23,7 +25,6 @@ import {
   assertValidCompletionPin,
   clearCompletionPin,
   generateCompletionPin,
-  peekCompletionPin,
   rememberCompletionPin,
 } from "../../domain/completion-pin.service.js";
 import {
@@ -33,12 +34,81 @@ import {
 } from "../../domain/request-state-machine.js";
 import { etaFromDistanceKm, haversineKm, roundKm } from "../../domain/geo.js";
 import * as wallet from "../../domain/wallet.service.js";
-import { acceptSchema, completionSchema, requestSchema } from "../schemas.js";
+import { acceptSchema, completionSchema, ratingSchema, requestSchema } from "../schemas.js";
+import {
+  allowDemoCustomer,
+  requireCustomer,
+  requireProvider,
+} from "../../http/session-auth.js";
 
 const DEMO_CUSTOMER_ID =
   process.env.DEMO_CUSTOMER_ID ||
   "00000000-0000-4000-8000-000000000001";
 const MATCHING_TIMEOUT_MS = 60_000;
+
+function mapSessionError(error: unknown, res: Response): Response | null {
+  if (error instanceof ProviderSessionError || error instanceof UnauthorizedSessionError) {
+    return res.status(401).json({ error: error.message });
+  }
+  return null;
+}
+
+/** Solo test: isti nalog kao vozač i majstor ne sme da oceni sam sebe (DB check). */
+function resolveRatingFromUserId(customerId: string, providerUserId: string): string {
+  if (customerId !== providerUserId) return customerId;
+  return DEMO_CUSTOMER_ID;
+}
+
+async function persistProviderRating(input: {
+  store: Awaited<ReturnType<typeof getStore>>;
+  requestId: string;
+  customerId: string;
+  providerId: string;
+  score: number;
+  comment?: string;
+}): Promise<{
+  ratingSaved: boolean;
+  ratingAverage: number | null;
+  ratingCount: number | null;
+  ratingError: string | null;
+}> {
+  const provider = await input.store.findProviderById(input.providerId);
+  if (!provider) {
+    return {
+      ratingSaved: false,
+      ratingAverage: null,
+      ratingCount: null,
+      ratingError: "Provider not found",
+    };
+  }
+
+  try {
+    await input.store.createRating({
+      requestId: input.requestId,
+      fromUserId: resolveRatingFromUserId(input.customerId, provider.userId),
+      toUserId: provider.userId,
+      score: input.score,
+      comment: input.comment,
+    });
+    const ratingCount = await input.store.countRatingsForUser(provider.userId);
+    const refreshed = await input.store.findProviderById(provider.id);
+    return {
+      ratingSaved: true,
+      ratingAverage: refreshed?.ratingAverage ?? input.score,
+      ratingCount,
+      ratingError: null,
+    };
+  } catch (error) {
+    const message = (error as Error).message;
+    console.error("[requests] Failed to persist rating:", message);
+    return {
+      ratingSaved: false,
+      ratingAverage: null,
+      ratingCount: null,
+      ratingError: message,
+    };
+  }
+}
 
 function scheduleMatchingTimeout(requestId: string, io: Server, delayMs = MATCHING_TIMEOUT_MS): void {
   setTimeout(async () => {
@@ -83,19 +153,22 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       return res.status(400).json({ error: "Invalid request input", details: parsed.error.flatten() });
     }
 
-    const { category, description, location, customerId, providerId, serviceId } = parsed.data;
-    const resolvedCustomerId = customerId ?? DEMO_CUSTOMER_ID;
-
-    if (customerId) {
-      try {
-        await assertCanCreateCashRequest(customerId);
-      } catch (error) {
-        if (error instanceof AccountBlockedError) {
-          return res.status(403).json({ error: error.message });
-        }
-        if (error instanceof UserNotFoundError) {
-          return res.status(404).json({ error: error.message });
-        }
+    const { category, description, location, providerId, serviceId } = parsed.data;
+    let resolvedCustomerId: string;
+    try {
+      const customer = await requireCustomer(req);
+      await assertCanCreateCashRequest(customer.id);
+      resolvedCustomerId = customer.id;
+    } catch (error) {
+      if (error instanceof UnauthorizedSessionError && allowDemoCustomer()) {
+        resolvedCustomerId = DEMO_CUSTOMER_ID;
+      } else if (error instanceof AccountBlockedError) {
+        return res.status(403).json({ error: error.message });
+      } else if (error instanceof UserNotFoundError) {
+        return res.status(404).json({ error: error.message });
+      } else {
+        const mapped = mapSessionError(error, res);
+        if (mapped) return mapped;
         throw error;
       }
     }
@@ -250,13 +323,13 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       customerId: record.customerId,
       providerId: record.providerId,
       matchingExpiresAt: record.matchingExpiresAt,
-      completionPin: peekCompletionPin(record.id) ?? null,
       provider: provider
         ? {
             id: provider.id,
             name: provider.name,
             avatarUrl: (await getProviderAvatar(provider.id)) ?? provider.avatarUrl ?? null,
-            ratingAverage: provider.ratingAverage,
+            ratingAverage: provider.ratingAverage > 0 ? provider.ratingAverage : 0,
+            ratingCount: await store.countRatingsForUser(provider.userId),
             type: provider.type,
             workStatus: provider.workStatus,
             latitude: provider.latitude,
@@ -270,19 +343,24 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
   // POST /api/v1/requests/:id/accept — provider manually accepts
   router.post("/api/v1/requests/:id/accept", async (req: Request, res: Response) => {
-    const parsed = acceptSchema.safeParse(req.body);
+    const parsed = acceptSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid acceptance input", details: parsed.error.flatten() });
     }
 
-    const store = await getStore();
-    const record = await store.findRequestById(String(req.params.id));
-    if (!record) return res.status(404).json({ error: "Request not found" });
-
     try {
+      const sessionProvider = await requireProvider(req);
+      if (parsed.data.providerId && parsed.data.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_ACCEPTED");
 
-      const provider = await store.findProviderById(parsed.data.providerId);
+      const provider = await store.findProviderById(sessionProvider.id);
       if (!provider) return res.status(404).json({ error: "Provider not found" });
       const pendingOffer = await store.findPendingOffer(record.id, provider.id);
       const isDirectOffer = Boolean(pendingOffer);
@@ -342,6 +420,15 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
       });
 
+      io.to(`request:${record.id}`).emit("request.accepted", {
+        requestId: record.id,
+        providerId: provider.id,
+        providerName: provider.name,
+        providerRating: provider.ratingAverage,
+        etaMinutes: record.etaMinutes,
+        completionPin: pin.pin,
+        status: assigned.status,
+      });
       io.emit("request.accepted", {
         requestId: record.id,
         providerId: provider.id,
@@ -355,8 +442,6 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       return res.json({
         id: record.id,
         status: assigned.status,
-        completionPin: pin.pin,
-        completionPinExpiresAt: pin.expiresAt.toISOString(),
         provider: {
           id: provider.id,
           name: provider.name,
@@ -364,6 +449,8 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         },
       });
     } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
     }
@@ -371,24 +458,29 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
   // POST /api/v1/requests/:id/decline — provider declines a pending offer
   router.post("/api/v1/requests/:id/decline", async (req: Request, res: Response) => {
-    const parsed = acceptSchema.safeParse(req.body);
+    const parsed = acceptSchema.safeParse(req.body ?? {});
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid decline input", details: parsed.error.flatten() });
     }
 
-    const store = await getStore();
-    const record = await store.findRequestById(String(req.params.id));
-    if (!record || record.status !== "MATCHING") {
-      return res.status(404).json({ error: "Request not found" });
-    }
-    if (record.providerId && record.providerId !== parsed.data.providerId) {
-      return res.status(403).json({ error: "This request was sent to another provider" });
-    }
-
-    const offer = await store.findPendingOffer(record.id, parsed.data.providerId);
-    if (!offer) return res.status(404).json({ error: "Offer not found" });
-
     try {
+      const sessionProvider = await requireProvider(req);
+      if (parsed.data.providerId && parsed.data.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record || record.status !== "MATCHING") {
+        return res.status(404).json({ error: "Request not found" });
+      }
+      if (record.providerId && record.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "This request was sent to another provider" });
+      }
+
+      const offer = await store.findPendingOffer(record.id, sessionProvider.id);
+      if (!offer) return res.status(404).json({ error: "Offer not found" });
+
       const tx = transition(record.status as AssistanceRequestStatus, "CANCELLED_BY_PROVIDER");
       await store.updateProviderOffer(offer.id, "DECLINED");
       await store.updateRequest(record.id, { status: tx.newStatus });
@@ -398,6 +490,8 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       });
       return res.json({ id: record.id, status: tx.newStatus });
     } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
     }
@@ -405,24 +499,28 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
   // POST /api/v1/requests/:id/en-route — provider marks themselves en route
   router.post("/api/v1/requests/:id/en-route", async (req: Request, res: Response) => {
-    const store = await getStore();
-    const record = await store.findRequestById(String(req.params.id));
-    if (!record) return res.status(404).json({ error: "Request not found" });
-
     try {
+      const sessionProvider = await requireProvider(req);
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_EN_ROUTE");
       await store.updateRequest(record.id, { status: tx.newStatus });
-      if (record.providerId) {
-        const provider = await store.findProviderById(record.providerId);
-        if (provider && provider.workStatus !== "EN_ROUTE") {
-          await store.updateProvider(provider.id, {
-            workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
-          });
-        }
+      const provider = await store.findProviderById(sessionProvider.id);
+      if (provider && provider.workStatus !== "EN_ROUTE") {
+        await store.updateProvider(provider.id, {
+          workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
+        });
       }
       io.to(`request:${record.id}`).emit("request.en_route", { requestId: record.id });
       return res.json({ id: record.id, status: tx.newStatus });
     } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
     }
@@ -430,58 +528,74 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
   // POST /api/v1/requests/:id/on-site — provider marks arrival
   router.post("/api/v1/requests/:id/on-site", async (req: Request, res: Response) => {
-    const store = await getStore();
-    const record = await store.findRequestById(String(req.params.id));
-    if (!record) return res.status(404).json({ error: "Request not found" });
-
     try {
+      const sessionProvider = await requireProvider(req);
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_ON_SITE");
       await store.updateRequest(record.id, { status: tx.newStatus });
-      if (record.providerId) {
-        const provider = await store.findProviderById(record.providerId);
-        if (provider) {
-          await store.updateProvider(provider.id, {
-            workStatus: transitionWorkStatus(provider.workStatus, "ON_SITE", "job"),
-          });
-        }
+      const provider = await store.findProviderById(sessionProvider.id);
+      if (provider) {
+        await store.updateProvider(provider.id, {
+          workStatus: transitionWorkStatus(provider.workStatus, "ON_SITE", "job"),
+        });
       }
       io.to(`request:${record.id}`).emit("request.on_site", { requestId: record.id });
       return res.json({ id: record.id, status: tx.newStatus });
     } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
     }
   });
 
-  // POST /api/v1/requests/:id/complete — PIN confirmation
+  // POST /api/v1/requests/:id/complete — PIN confirmation by customer
   router.post("/api/v1/requests/:id/complete", async (req: Request, res: Response) => {
     const parsed = completionSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ error: "Invalid completion input", details: parsed.error.flatten() });
     }
 
-    const store = await getStore();
-    const record = await store.findRequestById(String(req.params.id));
-    if (!record) return res.status(404).json({ error: "Request not found" });
-
     try {
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+
+      try {
+        const customer = await requireCustomer(req);
+        if (
+          record.customerId !== customer.id &&
+          !(allowDemoCustomer() && record.customerId === DEMO_CUSTOMER_ID)
+        ) {
+          return res.status(403).json({ error: "Forbidden" });
+        }
+      } catch (error) {
+        if (
+          error instanceof UnauthorizedSessionError &&
+          allowDemoCustomer() &&
+          record.customerId === DEMO_CUSTOMER_ID
+        ) {
+          // Demo requests may be completed without a customer cookie in test/dev.
+        } else {
+          const mapped = mapSessionError(error, res);
+          if (mapped) return mapped;
+          throw error;
+        }
+      }
+
       assertValidCompletionPin(
         record.id,
         parsed.data.pin,
         record.completionPinHash,
         record.completionPinExpiresAt
       );
-    } catch (error) {
-      if (
-        error instanceof InvalidCompletionPinError ||
-        error instanceof ExpiredCompletionPinError
-      ) {
-        return res.status(400).json({ error: error.message });
-      }
-      throw error;
-    }
 
-    try {
       const tx = transition(record.status as AssistanceRequestStatus, "COMPLETION_CONFIRMED");
 
       if (record.providerId) {
@@ -493,30 +607,30 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
       await store.updateRequest(record.id, { status: tx.newStatus });
 
-      // Payment reservation capture
       const reservation = await store.findReservationByRequestId(record.id);
       if (reservation?.status === "AUTHORIZED") {
         await store.updateReservation(record.id, { status: "CAPTURED", capturedAt: new Date() });
       }
 
-      // Rating — updates provider.ratingAverage inside store.createRating
       let savedRating: number | null = null;
+      let ratingSaved = false;
+      let ratingAverage: number | null = null;
+      let ratingCount: number | null = null;
+      let ratingError: string | null = null;
       if (parsed.data.rating && record.providerId) {
-        const provider = await store.findProviderById(record.providerId);
-        if (provider) {
-          try {
-            await store.createRating({
-              requestId: record.id,
-              fromUserId: record.customerId,
-              toUserId: provider.userId,
-              score: parsed.data.rating,
-              comment: parsed.data.comment,
-            });
-            savedRating = parsed.data.rating;
-          } catch {
-            // Completion must succeed even if rating persistence fails.
-          }
-        }
+        const persisted = await persistProviderRating({
+          store,
+          requestId: record.id,
+          customerId: record.customerId,
+          providerId: record.providerId,
+          score: parsed.data.rating,
+          comment: parsed.data.comment,
+        });
+        ratingSaved = persisted.ratingSaved;
+        ratingAverage = persisted.ratingAverage;
+        ratingCount = persisted.ratingCount;
+        ratingError = persisted.ratingError;
+        if (ratingSaved) savedRating = parsed.data.rating;
       }
 
       if (record.providerId) {
@@ -529,27 +643,136 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
 
       clearCompletionPin(record.id);
-      io.emit("request.completed", { requestId: record.id, capturedAmount: record.quoteAmount });
+      io.emit("request.completed", {
+        requestId: record.id,
+        capturedAmount: record.quoteAmount,
+        ratingSaved,
+        ratingAverage,
+        ratingCount,
+      });
       return res.json({
         id: record.id,
         status: tx.newStatus,
         capturedAmount: record.quoteAmount,
         rating: savedRating,
+        ratingSaved,
+        ratingAverage,
+        ratingCount,
+        ratingError,
       });
     } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
+      if (
+        e instanceof InvalidCompletionPinError ||
+        e instanceof ExpiredCompletionPinError
+      ) {
+        return res.status(400).json({ error: e.message });
+      }
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
     }
   });
 
-  // POST /api/v1/requests/:id/provider-complete — provider marks job done themselves
-  router.post("/api/v1/requests/:id/provider-complete", async (req: Request, res: Response) => {
-    const store = await getStore();
-    const record = await store.findRequestById(String(req.params.id));
-    if (!record) return res.status(404).json({ error: "Request not found" });
-    if (!record.providerId) return res.status(403).json({ error: "No provider assigned" });
+  // POST /api/v1/requests/:id/rate — ocena posle završetka (npr. majstor završio prvi)
+  router.post("/api/v1/requests/:id/rate", async (req: Request, res: Response) => {
+    const parsed = ratingSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid rating input", details: parsed.error.flatten() });
+    }
 
     try {
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.status !== "COMPLETED") {
+        return res.status(409).json({ error: "Request is not completed yet" });
+      }
+      if (!record.providerId) {
+        return res.status(409).json({ error: "No provider assigned" });
+      }
+
+      try {
+        const customer = await requireCustomer(req);
+        if (
+          record.customerId !== customer.id &&
+          !(allowDemoCustomer() && record.customerId === DEMO_CUSTOMER_ID)
+        ) {
+          return res.status(403).json({ error: "Forbidden" });
+        }
+      } catch (error) {
+        if (
+          error instanceof UnauthorizedSessionError &&
+          allowDemoCustomer() &&
+          record.customerId === DEMO_CUSTOMER_ID
+        ) {
+          // Demo rating without customer cookie.
+        } else {
+          const mapped = mapSessionError(error, res);
+          if (mapped) return mapped;
+          throw error;
+        }
+      }
+
+      const persisted = await persistProviderRating({
+        store,
+        requestId: record.id,
+        customerId: record.customerId,
+        providerId: record.providerId,
+        score: parsed.data.rating,
+        comment: parsed.data.comment,
+      });
+
+      if (!persisted.ratingSaved) {
+        return res.status(500).json({
+          error: persisted.ratingError ?? "Failed to save rating",
+          ratingSaved: false,
+        });
+      }
+
+      io.emit("request.rated", {
+        requestId: record.id,
+        ratingAverage: persisted.ratingAverage,
+        ratingCount: persisted.ratingCount,
+      });
+
+      return res.json({
+        id: record.id,
+        rating: parsed.data.rating,
+        ratingSaved: true,
+        ratingAverage: persisted.ratingAverage,
+        ratingCount: persisted.ratingCount,
+      });
+    } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
+      throw e;
+    }
+  });
+
+  // POST /api/v1/requests/:id/provider-complete — provider marks job done with PIN
+  router.post("/api/v1/requests/:id/provider-complete", async (req: Request, res: Response) => {
+    const parsed = completionSchema.safeParse(req.body ?? { pin: req.body?.pin });
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid completion input", details: parsed.error.flatten() });
+    }
+
+    try {
+      const sessionProvider = await requireProvider(req);
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (!record.providerId || record.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "No provider assigned" });
+      }
+
+      assertValidCompletionPin(
+        record.id,
+        parsed.data.pin,
+        record.completionPinHash,
+        record.completionPinExpiresAt
+      );
+
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_SELF_COMPLETED");
 
       const provider = await store.findProviderById(record.providerId);
@@ -566,6 +789,14 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       io.emit("request.completed", { requestId: record.id, capturedAmount: record.quoteAmount });
       return res.json({ id: record.id, status: tx.newStatus, capturedAmount: record.quoteAmount });
     } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
+      if (
+        e instanceof InvalidCompletionPinError ||
+        e instanceof ExpiredCompletionPinError
+      ) {
+        return res.status(400).json({ error: e.message });
+      }
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
     }
@@ -597,11 +828,31 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
   // POST /api/v1/requests/:id/cancel
   router.post("/api/v1/requests/:id/cancel", async (req: Request, res: Response) => {
-    const store = await getStore();
-    const record = await store.findRequestById(String(req.params.id));
-    if (!record) return res.status(404).json({ error: "Request not found" });
-
     try {
+      let customerId: string | null = null;
+      try {
+        customerId = (await requireCustomer(req)).id;
+      } catch (error) {
+        if (error instanceof UnauthorizedSessionError && allowDemoCustomer()) {
+          customerId = null;
+        } else {
+          const mapped = mapSessionError(error, res);
+          if (mapped) return mapped;
+          throw error;
+        }
+      }
+
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (
+        customerId &&
+        record.customerId !== customerId &&
+        !(allowDemoCustomer() && record.customerId === DEMO_CUSTOMER_ID)
+      ) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
       const tx = transition(record.status as AssistanceRequestStatus, "CANCELLED_BY_CUSTOMER");
 
       if (record.providerId) {

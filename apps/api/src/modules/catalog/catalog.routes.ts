@@ -7,6 +7,7 @@ import {
   upsertCatalogVertical,
   type CatalogItemStatus,
 } from "../../domain/catalog.service.js";
+import { isAdminRequest } from "../../http/admin-auth.js";
 
 const verticalInputSchema = z.object({
   code: z.string().trim().min(2).max(40),
@@ -25,14 +26,6 @@ const jobTypeInputSchema = z.object({
   sortOrder: z.number().int().min(0).max(10_000).optional(),
   status: z.enum(["ACTIVE", "INACTIVE", "PENDING"]).optional(),
 });
-
-function isCatalogAdmin(req: Request): boolean {
-  const configured = process.env.CATALOG_ADMIN_KEY?.trim();
-  if (!configured) {
-    return process.env.NODE_ENV !== "production";
-  }
-  return req.header("x-catalog-admin-key") === configured;
-}
 
 function toVerticalJson(item: ReturnType<typeof listCatalogVerticals>[number]) {
   return {
@@ -89,7 +82,7 @@ export function registerCatalogRoutes(router: Router): void {
   });
 
   router.post("/api/v1/catalog/verticals", (req: Request, res: Response) => {
-    if (!isCatalogAdmin(req)) {
+    if (!isAdminRequest(req)) {
       return res.status(403).json({ error: "Catalog admin key required" });
     }
     const parsed = verticalInputSchema.safeParse(req.body);
@@ -101,7 +94,7 @@ export function registerCatalogRoutes(router: Router): void {
   });
 
   router.post("/api/v1/catalog/job-types", (req: Request, res: Response) => {
-    if (!isCatalogAdmin(req)) {
+    if (!isAdminRequest(req)) {
       return res.status(403).json({ error: "Catalog admin key required" });
     }
     const parsed = jobTypeInputSchema.safeParse(req.body);

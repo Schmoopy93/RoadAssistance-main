@@ -9,7 +9,6 @@ import {
   ProviderCategoryNotAllowedError,
   ProviderNotVerifiedError,
   canAcceptCategory,
-  defaultCategoriesForType,
   inferProviderTypeFromJobs,
   normalizeAcceptedCategories,
   normalizeVerticalCodes,
@@ -24,7 +23,6 @@ import {
   authenticateProvider,
   createProviderSession,
   hashProviderPassword,
-  resolveProviderSession,
   revokeProviderSession,
 } from "../../domain/provider-auth.service.js";
 import {
@@ -38,10 +36,20 @@ import {
   providerWorkStatusSchema,
 } from "../schemas.js";
 import { getProviderAvatar, setProviderAvatar } from "../../infrastructure/avatar-store.js";
+import { isAdminRequest } from "../../http/admin-auth.js";
+import {
+  clearProviderSessionCookie,
+  requireProvider,
+  setProviderSessionCookie,
+} from "../../http/session-auth.js";
+import { config } from "../../config/env.js";
 
 async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeof getStore>>["findProviderById"]>>) {
   if (!provider) return null;
+  const store = await getStore();
   const overlayAvatar = await getProviderAvatar(provider.id);
+  const ratingCount = await store.countRatingsForUser(provider.userId);
+  const ratingAverage = ratingCount > 0 ? provider.ratingAverage : 0;
   return {
     id: provider.id,
     userId: provider.userId,
@@ -54,7 +62,8 @@ async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeo
     verificationStatus: provider.verificationStatus,
     workStatus: provider.workStatus,
     acceptedCategories: provider.acceptedCategories,
-    ratingAverage: provider.ratingAverage,
+    ratingAverage,
+    ratingCount,
     serviceRadiusKm: provider.serviceRadiusKm,
     available: provider.available,
     latitude: provider.latitude,
@@ -62,27 +71,12 @@ async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeo
   };
 }
 
-async function requireProvider(req: Request): Promise<Awaited<ReturnType<typeof resolveProviderSession>>> {
-  return resolveProviderSession(req.header("cookie"));
-}
-
-function setProviderSessionCookie(res: Response, token: string, expiresAt: Date): void {
-  res.cookie("provider_session", token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-    expires: expiresAt,
-  });
-}
-
-function clearProviderSessionCookie(res: Response): void {
-  res.clearCookie("provider_session", {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax",
-    path: "/",
-  });
+function assertSelfProvider(sessionProviderId: string, routeId: string): void {
+  if (sessionProviderId !== routeId) {
+    const error = new Error("Forbidden");
+    error.name = "ProviderForbiddenError";
+    throw error;
+  }
 }
 
 export function registerProviderRoutes(router: Router): void {
@@ -432,9 +426,10 @@ export function registerProviderRoutes(router: Router): void {
       throw error;
     }
 
-    // MVP: instant verification so newly registered helpers can go online.
-    // Production would keep PENDING until admin document review.
-    const autoVerify = process.env.PROVIDER_AUTO_VERIFY !== "false";
+    const autoVerifyEnv = process.env.PROVIDER_AUTO_VERIFY;
+    const autoVerify = config.nodeEnv === "production"
+      ? autoVerifyEnv === "true"
+      : autoVerifyEnv !== "false";
 
     const created = await store.createProvider({
       userId: randomUUID(),
@@ -447,7 +442,7 @@ export function registerProviderRoutes(router: Router): void {
       verificationStatus: autoVerify ? "VERIFIED" : "PENDING",
       workStatus: "OFFLINE",
       acceptedCategories,
-      ratingAverage: 5,
+      ratingAverage: 0,
       latitude: parsed.data.latitude,
       longitude: parsed.data.longitude,
       serviceRadiusKm: parsed.data.serviceRadiusKm,
@@ -494,11 +489,14 @@ export function registerProviderRoutes(router: Router): void {
       });
     }
 
-    const store = await getStore();
-    const provider = await store.findProviderById(String(req.params.id));
-    if (!provider) return res.status(404).json({ error: "Provider not found" });
-
     try {
+      const sessionProvider = await requireProvider(req);
+      assertSelfProvider(sessionProvider.id, String(req.params.id));
+
+      const store = await getStore();
+      const provider = await store.findProviderById(sessionProvider.id);
+      if (!provider) return res.status(404).json({ error: "Provider not found" });
+
       if (parsed.data.status === "ONLINE_AVAILABLE" && provider.verificationStatus !== "VERIFIED") {
         throw new ProviderNotVerifiedError(provider.id);
       }
@@ -509,6 +507,12 @@ export function registerProviderRoutes(router: Router): void {
       });
       return res.json(await toFleetJson(updated));
     } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      if ((error as Error).name === "ProviderForbiddenError") {
+        return res.status(403).json({ error: "Forbidden" });
+      }
       if (error instanceof ProviderNotVerifiedError) {
         return res.status(403).json({ error: error.message });
       }
@@ -528,17 +532,20 @@ export function registerProviderRoutes(router: Router): void {
       });
     }
 
-    const store = await getStore();
-    const provider = await store.findProviderById(String(req.params.id));
-    if (!provider) return res.status(404).json({ error: "Provider not found" });
-
     try {
+      const sessionProvider = await requireProvider(req);
+      assertSelfProvider(sessionProvider.id, String(req.params.id));
+
+      const store = await getStore();
+      const provider = await store.findProviderById(sessionProvider.id);
+      if (!provider) return res.status(404).json({ error: "Provider not found" });
+
       const acceptedCategories = parsed.data.categories.length
         ? normalizeAcceptedCategories(
             inferProviderTypeFromJobs(parsed.data.categories),
             parsed.data.categories
           )
-        : defaultCategoriesForType(provider.type);
+        : [];
       const nextType = parsed.data.categories.length
         ? inferProviderTypeFromJobs(acceptedCategories)
         : provider.type;
@@ -549,6 +556,12 @@ export function registerProviderRoutes(router: Router): void {
       });
       return res.json(await toFleetJson(updated));
     } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      if ((error as Error).name === "ProviderForbiddenError") {
+        return res.status(403).json({ error: "Forbidden" });
+      }
       if (
         error instanceof ProviderCategoryNotAllowedError ||
         error instanceof UnknownInterventionCodeError
@@ -560,6 +573,10 @@ export function registerProviderRoutes(router: Router): void {
   });
 
   router.post("/api/v1/providers/:id/verify", async (req: Request, res: Response) => {
+    if (!isAdminRequest(req)) {
+      return res.status(403).json({ error: "Admin authorization required" });
+    }
+
     const decision = providerVerifySchema.safeParse(req.body);
     if (!decision.success) {
       return res.status(400).json({ error: "Decision must be VERIFIED or REJECTED" });
@@ -587,13 +604,23 @@ export function registerProviderRoutes(router: Router): void {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       return res.status(400).json({ error: "latitude and longitude are required" });
     }
-    const store = await getStore();
-    const provider = await store.findProviderById(String(req.params.id));
-    if (!provider) return res.status(404).json({ error: "Provider not found" });
-    const updated = await store.updateProvider(provider.id, {
-      latitude: lat,
-      longitude: lng,
-    });
-    return res.json(await toFleetJson(updated));
+    try {
+      const sessionProvider = await requireProvider(req);
+      assertSelfProvider(sessionProvider.id, String(req.params.id));
+      const store = await getStore();
+      const updated = await store.updateProvider(sessionProvider.id, {
+        latitude: lat,
+        longitude: lng,
+      });
+      return res.json(await toFleetJson(updated));
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      if ((error as Error).name === "ProviderForbiddenError") {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+      throw error;
+    }
   });
 }

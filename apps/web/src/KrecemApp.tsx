@@ -123,6 +123,7 @@ type CatalogVertical = {
 
 const FALLBACK_VERTICALS: CatalogVertical[] = [
   { code: "ROADSIDE", label: "Putna pomoć", hint: "Kvarovi i asistencija na putu" },
+  { code: "AUTO_SERVICE", label: "Auto servis", hint: "Servis i popravke u radionici" },
   { code: "PLUMBING", label: "Vodoinstalater", hint: "Voda, kanalizacija, grejanje" },
   { code: "ELECTRICAL_HOME", label: "Električar", hint: "Kućne i poslovne instalacije" },
   { code: "HVAC", label: "Klima i grejanje", hint: "Montaža i servis klima uređaja" },
@@ -132,9 +133,14 @@ const FALLBACK_VERTICALS: CatalogVertical[] = [
   { code: "APPLIANCE", label: "Servis uređaja", hint: "Veš mašine, frižideri, šporeti" },
   { code: "PAINTING", label: "Moleraj", hint: "Unutrašnje i spoljašnje farbanje" },
   { code: "CARPENTRY", label: "Stolarija", hint: "Nameštaj, vrata, montaža" },
+  { code: "GLASS", label: "Staklo i PVC", hint: "Prozori, stakla, roletene" },
+  { code: "TILE", label: "Keramičar", hint: "Pločice, fugovanje, hidroizolacija" },
+  { code: "ROOFING", label: "Krovovi i oluci", hint: "Popravka krova, oluci, izolacija" },
+  { code: "DRYWALL", label: "Gipsarske radove", hint: "Pregradni zidovi, plafoni, knauf" },
   { code: "MOVING", label: "Selidbe", hint: "Pakovanje, prenos, demontaža" },
   { code: "PEST_CONTROL", label: "Dezinsekcija", hint: "Insekti, glodari, preventiva" },
   { code: "LANDSCAPING", label: "Bašta i dvorište", hint: "Košenje, uređenje, održavanje" },
+  { code: "FENCE", label: "Ograde i kapije", hint: "Montaža, popravka, automatika" },
   { code: "IT_HOME", label: "IT i pametni dom", hint: "Mreža, TV, pametni uređaji" },
 ];
 
@@ -147,7 +153,263 @@ const FALLBACK_CATEGORIES: CatalogJob[] = [
   { value: "mechanic", label: "Mehaničar", hint: "Popravka na terenu", code: "MECHANIC", verticalCode: "ROADSIDE" },
   { value: "accident", label: "Nezgoda", hint: "Hitna asistencija", code: "ACCIDENT", verticalCode: "ROADSIDE" },
   { value: "electrical", label: "Elektrika", hint: "Dijagnostika kvarova", code: "ELECTRICAL", verticalCode: "ROADSIDE" },
+  { value: "winch", label: "Lanac / izvlačenje", hint: "Izvlačenje zaglavljenog vozila", code: "WINCH_RECOVERY", verticalCode: "ROADSIDE" },
+  { value: "spare tire", label: "Rezervna guma", hint: "Montaža rezervnog točka", code: "SPARE_TIRE", verticalCode: "ROADSIDE" },
 ];
+
+type HomeVerticalTab = "urgent" | "home" | "yard";
+
+const HOME_VERTICAL_TABS: Array<{
+  id: HomeVerticalTab;
+  label: string;
+  codes: readonly string[];
+}> = [
+  {
+    id: "urgent",
+    label: "Intervencije",
+    codes: ["ROADSIDE", "AUTO_SERVICE", "LOCKSMITH", "PLUMBING", "ELECTRICAL_HOME"],
+  },
+  {
+    id: "home",
+    label: "Majstori",
+    codes: ["HVAC", "CLEANING", "HANDYMAN", "APPLIANCE", "PAINTING", "CARPENTRY", "GLASS", "TILE", "ROOFING", "DRYWALL", "IT_HOME"],
+  },
+  {
+    id: "yard",
+    label: "Dvorište",
+    codes: ["MOVING", "PEST_CONTROL", "LANDSCAPING", "FENCE"],
+  },
+];
+
+function matchesCatalogQuery(query: string, ...parts: Array<string | null | undefined>) {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return true;
+  return parts.some((part) => (part ?? "").toLowerCase().includes(normalized));
+}
+
+function verticalMatchesSearch(vertical: CatalogVertical, jobs: CatalogJob[], query: string) {
+  if (matchesCatalogQuery(query, vertical.label, vertical.hint, vertical.code)) return true;
+  return jobs.some(
+    (job) =>
+      job.verticalCode === vertical.code &&
+      matchesCatalogQuery(query, job.label, job.hint, job.code, job.value)
+  );
+}
+
+function verticalTileHint(vertical: CatalogVertical, jobs: CatalogJob[], query: string) {
+  const normalized = query.trim();
+  if (normalized) {
+    const matchedJobs = jobs.filter(
+      (job) =>
+        job.verticalCode === vertical.code &&
+        matchesCatalogQuery(normalized, job.label, job.hint, job.code, job.value)
+    );
+    if (matchedJobs.length > 0) {
+      return matchedJobs.slice(0, 2).map((job) => job.label).join(" · ");
+    }
+  }
+  return vertical.hint ?? "";
+}
+
+function VerticalServiceIcon({ code }: { code: string }) {
+  const props = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    "aria-hidden": true as const,
+  };
+  switch (code) {
+    case "ROADSIDE":
+      return (
+        <svg {...props}>
+          <path d="M4 16.5h16l-1.4-4.2a2 2 0 0 0-1.9-1.3H7.3a2 2 0 0 0-1.9 1.3L4 16.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="7.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="16.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M7 11V8.8A2.8 2.8 0 0 1 9.8 6h4.4A2.8 2.8 0 0 1 17 8.8V11" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "LOCKSMITH":
+      return (
+        <svg {...props}>
+          <rect x="7" y="11" width="10" height="9" rx="2" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M9.5 11V8.5a2.5 2.5 0 0 1 5 0V11" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="12" cy="15.2" r="1.2" fill="currentColor" />
+        </svg>
+      );
+    case "PLUMBING":
+      return (
+        <svg {...props}>
+          <path d="M8 4.5h3.5v4.2H8V4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M9.8 8.7v3.2c0 2.4 1.6 3.6 3.7 3.6H16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M16 13.5v5.2M14.2 18.7h3.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "ELECTRICAL_HOME":
+      return (
+        <svg {...props}>
+          <path d="M11 3.5 6.5 13h4.2L9.8 20.5 17.5 10h-4.3L15.5 3.5H11Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      );
+    case "HVAC":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M12 3.5v3.2M12 17.3v3.2M3.5 12h3.2M17.3 12h3.2M6.2 6.2l2.3 2.3M15.5 15.5l2.3 2.3M17.8 6.2l-2.3 2.3M8.5 15.5l-2.3 2.3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "CLEANING":
+      return (
+        <svg {...props}>
+          <path d="M8 20.5h8M9.2 20.5 10.5 9.5h3L14.8 20.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M9.8 9.5c0-2.2 1-4.5 2.2-5.8 1.2 1.3 2.2 3.6 2.2 5.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "HANDYMAN":
+      return (
+        <svg {...props}>
+          <path d="M8.5 14.5 5 18l2.2.8L8 21l3.5-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M14 4.5 19.5 10l-7.8 7.8H6.2v-5.5L14 4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      );
+    case "APPLIANCE":
+      return (
+        <svg {...props}>
+          <rect x="5" y="3.5" width="14" height="17" rx="2.5" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M5 8.5h14" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="12" cy="14.5" r="2.4" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "PAINTING":
+      return (
+        <svg {...props}>
+          <path d="M6 4.5h9.5a2 2 0 0 1 2 2V9H8.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M8.5 9v7.2a2.3 2.3 0 0 0 4.6 0V14H16" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "CARPENTRY":
+      return (
+        <svg {...props}>
+          <path d="M4.5 16.5 12 4.5l7.5 12H4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M9.2 16.5v3M14.8 16.5v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "MOVING":
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="8" width="11" height="8.5" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M14.5 11.5h3.2l2.8 3v2H14.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="7.2" cy="17.8" r="1.5" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="16.5" cy="17.8" r="1.5" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "PEST_CONTROL":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M12 5.5v2.2M12 16.3v2.2M5.5 12h2.2M16.3 12h2.2M7.2 7.2l1.6 1.6M15.2 15.2l1.6 1.6M16.8 7.2l-1.6 1.6M8.8 15.2l-1.6 1.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "LANDSCAPING":
+      return (
+        <svg {...props}>
+          <path d="M12 20.5V10.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M12 12.5c-3.2 0-5.5-2-5.5-4.5C9.2 8 11 9.4 12 11c1-1.6 2.8-3 5.5-3 0 2.5-2.3 4.5-5.5 4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M7 20.5h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "IT_HOME":
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="5" width="17" height="11.5" rx="2" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M8.5 19.5h7M12 16.5v3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "AUTO_SERVICE":
+      return (
+        <svg {...props}>
+          <path d="M7 16.5h10M8.5 16.5l1-4.5h5l1 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="9.2" cy="17.8" r="1.4" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="14.8" cy="17.8" r="1.4" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M10 7.5h4l1.2 4.5H8.8L10 7.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M4.5 11.5h3M16.5 11.5h3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "GLASS":
+      return (
+        <svg {...props}>
+          <rect x="4.5" y="4.5" width="15" height="15" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M12 4.5v15M4.5 12h15" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "TILE":
+      return (
+        <svg {...props}>
+          <rect x="4" y="4" width="7" height="7" rx="1" stroke="currentColor" strokeWidth="1.8" />
+          <rect x="13" y="4" width="7" height="7" rx="1" stroke="currentColor" strokeWidth="1.8" />
+          <rect x="4" y="13" width="7" height="7" rx="1" stroke="currentColor" strokeWidth="1.8" />
+          <rect x="13" y="13" width="7" height="7" rx="1" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "ROOFING":
+      return (
+        <svg {...props}>
+          <path d="M3.5 12 12 4.5 20.5 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M6.5 10.5V19.5h11V10.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      );
+    case "DRYWALL":
+      return (
+        <svg {...props}>
+          <rect x="4" y="5" width="16" height="14" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M4 10h16M4 15h16M9 5v14M15 5v14" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "FENCE":
+      return (
+        <svg {...props}>
+          <path d="M4 19.5V8.5l2.5-3 2.5 3V19.5M11.5 19.5V8.5l2.5-3 2.5 3V19.5M19 19.5V10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4 12.5h15" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...props}>
+          <path d="M14 4.5 19.5 10l-7.8 7.8H6.2v-5.5L14 4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      );
+  }
+}
+
+type ProviderSort = "distance" | "price" | "rating";
+
+function isValidSerbianPhone(raw: string): boolean {
+  const trimmed = raw.trim();
+  const hasPlus = trimmed.startsWith("+");
+  const digits = trimmed.replace(/\D/g, "");
+  let normalized = digits;
+  if (normalized.startsWith("0")) {
+    normalized = `381${normalized.slice(1)}`;
+  } else if (!normalized.startsWith("381") && !hasPlus && normalized.length === 9) {
+    normalized = `381${normalized}`;
+  }
+  return /^381\d{8,9}$/.test(normalized);
+}
+
+function phoneFieldError(raw: string): string | null {
+  if (!raw.trim()) return "Unesite broj telefona.";
+  if (!isValidSerbianPhone(raw)) return "Format: 06x xxx xxxx ili +381…";
+  return null;
+}
+
+function passwordFieldError(raw: string): string | null {
+  if (!raw) return "Unesite lozinku.";
+  if (raw.length < 8) return "Lozinka mora imati najmanje 8 karaktera.";
+  return null;
+}
+
+function nameFieldError(raw: string): string | null {
+  if (raw.trim().length < 2) return "Unesite ime ili naziv (min. 2 karaktera).";
+  return null;
+}
 
 type Mode = "driver" | "helper";
 type DriverScreen = "home" | "quote" | "waiting" | "tracking" | "complete";
@@ -200,6 +462,7 @@ interface HelperProfile {
   workStatus: string;
   acceptedCategories: string[];
   ratingAverage: number;
+  ratingCount?: number;
   serviceRadiusKm: number;
   latitude?: number;
   longitude?: number;
@@ -319,6 +582,7 @@ interface RequestSnapshot {
     name: string;
     avatarUrl?: string | null;
     ratingAverage: number;
+    ratingCount?: number;
     latitude?: number;
     longitude?: number;
   } | null;
@@ -429,6 +693,22 @@ function formatDistanceKm(distanceKm: number) {
   return `${distanceKm.toFixed(1)} km`;
 }
 
+function formatProviderRating(
+  ratingAverage: number | null | undefined,
+  ratingCount?: number | null
+) {
+  if (ratingCount != null) {
+    if (ratingCount <= 0 || !ratingAverage || ratingAverage <= 0) {
+      return "Nema ocena";
+    }
+    return `★ ${ratingAverage.toFixed(1)} (${ratingCount})`;
+  }
+  if (!ratingAverage || ratingAverage <= 0) {
+    return "Nema ocena";
+  }
+  return `★ ${ratingAverage.toFixed(1)}`;
+}
+
 function requestStatusLabel(status: string) {
   switch (status) {
     case "ASSIGNED": return "Prihvaćen";
@@ -445,6 +725,78 @@ function jobsForVerticals(jobs: CatalogJob[], verticalCodes: string[]) {
   if (!verticalCodes.length) return jobs;
   const allowed = new Set(verticalCodes);
   return jobs.filter((item) => allowed.has(item.verticalCode));
+}
+
+const ONBOARDING_DONE_KEY = "pnp.onboardingDone";
+
+function loadOnboardingDone(): boolean {
+  try {
+    return localStorage.getItem(ONBOARDING_DONE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveOnboardingDone() {
+  try {
+    localStorage.setItem(ONBOARDING_DONE_KEY, "1");
+  } catch {
+    // Ignore storage failures.
+  }
+}
+
+function SetupProgress({ step }: { step: 1 | 2 | 3 }) {
+  const items = ["Delatnosti", "Cene", "Dostupnost"] as const;
+  return (
+    <ol className="setup-progress" aria-label="Koraci podešavanja">
+      {items.map((label, index) => {
+        const number = (index + 1) as 1 | 2 | 3;
+        const state = number < step ? "done" : number === step ? "active" : "todo";
+        return (
+          <li key={label} className={`setup-progress__item setup-progress__item--${state}`}>
+            <span>{number < step ? "✓" : number}</span>
+            <em>{label}</em>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function RequestStatusTimeline({
+  phase,
+}: {
+  phase: "waiting" | "assigned" | "en_route" | "on_site" | "complete";
+}) {
+  const steps = [
+    { id: "waiting", label: "Poslato" },
+    { id: "assigned", label: "Prihvaćeno" },
+    { id: "en_route", label: "Na putu" },
+    { id: "on_site", label: "Na lokaciji" },
+    { id: "complete", label: "Završeno" },
+  ] as const;
+  const activeIndex = steps.findIndex((item) => item.id === phase);
+  return (
+    <ol className="status-timeline" aria-label="Status zahteva">
+      {steps.map((item, index) => {
+        const state = index < activeIndex ? "done" : index === activeIndex ? "active" : "todo";
+        return (
+          <li key={item.id} className={`status-timeline__item status-timeline__item--${state}`}>
+            <span className="status-timeline__dot" />
+            <em>{item.label}</em>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function timelinePhaseFromStatus(status?: string | null): "waiting" | "assigned" | "en_route" | "on_site" | "complete" {
+  if (status === "COMPLETED") return "complete";
+  if (status === "ON_SITE") return "on_site";
+  if (status === "EN_ROUTE") return "en_route";
+  if (status === "ASSIGNED") return "assigned";
+  return "waiting";
 }
 
 function CatalogPickList({
@@ -523,13 +875,31 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [mode, setMode] = useState<Mode>("driver");
   const [screen, setScreen] = useState<DriverScreen>("home");
   const [homeVerticalCode, setHomeVerticalCode] = useState<string>("");
+  const [homeSearch, setHomeSearch] = useState("");
+  const [homeVerticalTab, setHomeVerticalTab] = useState<HomeVerticalTab>("urgent");
   const [category, setCategory] = useState<string>("");
+  const [locationBusy, setLocationBusy] = useState(false);
+  const [onboardingDone, setOnboardingDone] = useState(() => loadOnboardingDone());
+  const [providerSort, setProviderSort] = useState<ProviderSort>("distance");
+  const [authErrors, setAuthErrors] = useState<{
+    name?: string | null;
+    phone?: string | null;
+    password?: string | null;
+  }>({});
   const [quote, setQuote] = useState<QuoteView | null>(null);
   const [requestId, setRequestId] = useState<string | null>(null);
   const [provider, setProvider] = useState<ProviderView | null>(null);
   const [tracking, setTracking] = useState<TrackingView | null>(null);
   const [completionPin, setCompletionPin] = useState<string | null>(null);
+  const [customerUser, setCustomerUser] = useState<{ id: string; phone: string } | null>(null);
+  const [customerOtpOpen, setCustomerOtpOpen] = useState(false);
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerOtpCode, setCustomerOtpCode] = useState("");
+  const [customerOtpStep, setCustomerOtpStep] = useState<"phone" | "code">("phone");
+  const [customerOtpBusy, setCustomerOtpBusy] = useState(false);
+  const [pendingSendAfterAuth, setPendingSendAfterAuth] = useState(false);
   const [rating, setRating] = useState(0);
+  const [ratingPersisted, setRatingPersisted] = useState(false);
   const [completedAmount, setCompletedAmount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [waitSeconds, setWaitSeconds] = useState(0);
@@ -633,9 +1003,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }, []);
 
   const homeVertical = catalogVerticals.find((item) => item.code === homeVerticalCode) ?? null;
-  const homeJobs = homeVerticalCode
+  const homeJobsAll = homeVerticalCode
     ? catalogJobs.filter((item) => item.verticalCode === homeVerticalCode)
     : [];
+  const homeJobs = homeJobsAll.filter((item) =>
+    matchesCatalogQuery(homeSearch, item.label, item.hint, item.code)
+  );
+  const filteredVerticals = catalogVerticals.filter((item) =>
+    verticalMatchesSearch(item, catalogJobs, homeSearch)
+  );
+  const activeVerticalTab = HOME_VERTICAL_TABS.find((tab) => tab.id === homeVerticalTab) ?? HOME_VERTICAL_TABS[0];
+  const tabVerticals = filteredVerticals.filter((item) => activeVerticalTab.codes.includes(item.code));
+  const ungroupedVerticals = filteredVerticals.filter((item) =>
+    !HOME_VERTICAL_TABS.some((tab) => tab.codes.includes(item.code))
+  );
+  const visibleTabVerticals = [...tabVerticals, ...(homeVerticalTab === "home" ? ungroupedVerticals : [])];
+  const showVerticalSearchResults = homeSearch.trim().length > 0;
   const profileJobOptions = jobsForVerticals(
     catalogJobs,
     profileVerticalCodes.length
@@ -798,6 +1181,35 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     };
   }, []);
 
+  async function requestPreciseLocation() {
+    if (!navigator.geolocation) {
+      toast.error("GPS nije dostupan u ovom pregledaču.");
+      return;
+    }
+    setLocationBusy(true);
+    try {
+      const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(resolve, reject, {
+          enableHighAccuracy: true,
+          timeout: 12000,
+        });
+      });
+      const next = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+      setLocation(next);
+      setLocationSource("gps");
+      setLocationLabel("Tražim adresu…");
+      const label = await reverseGeocodeLabel(next.latitude, next.longitude);
+      setLocationLabel(label);
+      toast.success("Lokacija je ažurirana.");
+    } catch {
+      setLocationSource("fallback");
+      setLocationLabel("Beograd · GPS nije dostupan");
+      toast.error("GPS nije odobren ili nije dostupan. Proverite dozvole u pregledaču.");
+    } finally {
+      setLocationBusy(false);
+    }
+  }
+
   useEffect(() => {
     const socket = io(API_URL, { transports: ["websocket", "polling"] });
     socketRef.current = socket;
@@ -863,15 +1275,52 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       }
     });
 
-    socket.on("request.completed", (payload: { requestId: string; capturedAmount?: number }) => {
+    socket.on("request.completed", (payload: {
+      requestId: string;
+      capturedAmount?: number;
+      ratingSaved?: boolean;
+      ratingAverage?: number | null;
+      ratingCount?: number | null;
+    }) => {
       if (payload.requestId === requestIdRef.current) {
         if (typeof payload.capturedAmount === "number") setCompletedAmount(payload.capturedAmount);
+        if (payload.ratingSaved) setRatingPersisted(true);
         setScreen("complete");
         savePersistedRequest(null);
       }
       if (helperProfileRef.current) {
+        if (
+          payload.ratingSaved
+          && typeof payload.ratingAverage === "number"
+          && typeof payload.ratingCount === "number"
+        ) {
+          const current = helperProfileRef.current;
+          persistHelper({
+            ...current,
+            ratingAverage: payload.ratingAverage,
+            ratingCount: payload.ratingCount,
+          });
+        }
         void refreshHelperProfile();
         void refreshHelperRequests();
+      }
+    });
+
+    socket.on("request.rated", (payload: {
+      requestId: string;
+      ratingAverage?: number | null;
+      ratingCount?: number | null;
+    }) => {
+      if (helperProfileRef.current
+        && typeof payload.ratingAverage === "number"
+        && typeof payload.ratingCount === "number"
+      ) {
+        persistHelper({
+          ...helperProfileRef.current,
+          ratingAverage: payload.ratingAverage,
+          ratingCount: payload.ratingCount,
+        });
+        void refreshHelperProfile();
       }
     });
 
@@ -1080,12 +1529,79 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     socketRef.current?.emit("tracking.subscribe", { requestId: snapshot.id });
   }
 
+  async function refreshCustomerSession() {
+    try {
+      const res = await fetch(`${API_URL}/api/v1/auth/me`, { credentials: "include" });
+      if (!res.ok) {
+        setCustomerUser(null);
+        return null;
+      }
+      const data = await res.json() as { user: { id: string; phone: string } };
+      setCustomerUser({ id: data.user.id, phone: data.user.phone });
+      return data.user;
+    } catch {
+      setCustomerUser(null);
+      return null;
+    }
+  }
+
+  async function sendCustomerOtp() {
+    setCustomerOtpBusy(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/auth/otp/send`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ phone: customerPhone }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json() as { debugCode?: string };
+      setCustomerOtpStep("code");
+      if (data.debugCode) {
+        setCustomerOtpCode(data.debugCode);
+        toast.success(`Kod za test: ${data.debugCode}`);
+      } else {
+        toast.success("Kod je poslat SMS-om.");
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Slanje koda nije uspelo.");
+    } finally {
+      setCustomerOtpBusy(false);
+    }
+  }
+
+  async function verifyCustomerOtp() {
+    setCustomerOtpBusy(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/auth/otp/verify`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ phone: customerPhone, code: customerOtpCode }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json() as { user: { id: string; phone: string } };
+      setCustomerUser({ id: data.user.id, phone: data.user.phone });
+      setCustomerOtpOpen(false);
+      setCustomerOtpStep("phone");
+      setCustomerOtpCode("");
+      toast.success("Prijava uspešna.");
+      if (pendingSendAfterAuth) {
+        setPendingSendAfterAuth(false);
+        await sendRequest(true);
+      }
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Provera koda nije uspela.");
+    } finally {
+      setCustomerOtpBusy(false);
+    }
+  }
+
   async function pollRequest(id: string) {
     try {
-      const res = await fetch(`${API_URL}/api/v1/requests/${id}`);
+      const res = await fetch(`${API_URL}/api/v1/requests/${id}`, { credentials: "include" });
       if (!res.ok) return;
       const data = await res.json() as RequestSnapshot & { quoteAmount?: number; category?: string };
-      if (data.completionPin) setCompletionPin(data.completionPin);
       if (data.category) setBookedServiceName((current) => current || data.category || "");
       if (["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(data.status)) {
         applyAssignment(data);
@@ -1141,11 +1657,14 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     setTracking(null);
     setCompletionPin(null);
     setRating(0);
+    setRatingPersisted(false);
     setCompletedAmount(0);
     setWaitSeconds(0);
     setBookedServiceName("");
     setSelectedProviderService(null);
     setHomeVerticalCode("");
+    setHomeSearch("");
+    setHomeVerticalTab("urgent");
     setCategory("");
     setPaymentMethod("CASH");
     setPaymentStatus("none");
@@ -1177,8 +1696,17 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
   }
 
-  async function sendRequest() {
+  async function sendRequest(skipAuthCheck = false) {
     if (!selectedProviderService || !category) return;
+    if (!skipAuthCheck) {
+      const session = customerUser ?? await refreshCustomerSession();
+      if (!session) {
+        setPendingSendAfterAuth(true);
+        setCustomerOtpOpen(true);
+        setCustomerOtpStep("phone");
+        return;
+      }
+    }
     const selectedCategory = catalogJobs.find((item) => item.value === category);
     const amount = selectedProviderService.service.priceRsd;
     setLoading(true);
@@ -1186,6 +1714,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       const res = await fetch(`${API_URL}/api/v1/requests`, {
         method: "POST",
         headers: { "content-type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({
           category,
           location,
@@ -1269,12 +1798,75 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
     setLoading(true);
     try {
-      const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/cancel`, { method: "POST" });
+      const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/cancel`, {
+        method: "POST",
+        credentials: "include",
+      });
       if (!res.ok) throw new Error(await readError(res));
       resetDriver();
       setScreen("home");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Otkazivanje nije uspelo. Zahtev je možda već u toku.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function applyProviderRatingToUi(nextAverage: number, nextCount: number) {
+    setSelectedProviderService((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        provider: {
+          ...prev.provider,
+          ratingAverage: nextAverage,
+          ratingCount: nextCount,
+        },
+      };
+    });
+    setProvider((prev) => (prev ? { ...prev, rating: nextAverage } : prev));
+    if (helperProfile && selectedProviderService?.provider.id === helperProfile.id) {
+      persistHelper({
+        ...helperProfile,
+        ratingAverage: nextAverage,
+        ratingCount: nextCount,
+      });
+    }
+    void refreshProviderCatalog(category || undefined);
+    if (helperProfileRef.current) void refreshHelperProfile();
+  }
+
+  async function submitCompletedRating() {
+    if (!requestId) return;
+    if (rating < 1 || rating > 5) {
+      toast.error("Izaberite ocenu od 1 do 5.");
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/rate`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ rating, comment: "" }),
+      });
+      if (!res.ok) throw new Error(await readError(res));
+      const data = await res.json() as {
+        ratingSaved?: boolean;
+        ratingAverage?: number | null;
+        ratingCount?: number | null;
+      };
+      if (!data.ratingSaved) {
+        throw new Error("Ocena nije sačuvana.");
+      }
+      setRatingPersisted(true);
+      applyProviderRatingToUi(
+        typeof data.ratingAverage === "number" ? data.ratingAverage : rating,
+        typeof data.ratingCount === "number" ? data.ratingCount : 1
+      );
+      toast.success(`Ocena ${rating}/5 je sačuvana.`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Ocena nije sačuvana.");
     } finally {
       setLoading(false);
     }
@@ -1291,10 +1883,17 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/complete`, {
         method: "POST",
         headers: { "content-type": "application/json" },
+        credentials: "include",
         body: JSON.stringify({ pin: completionPin, rating, comment: "" }),
       });
       if (!res.ok) throw new Error(await readError(res));
-      const data = await res.json();
+      const data = await res.json() as {
+        capturedAmount?: number;
+        ratingSaved?: boolean;
+        ratingAverage?: number | null;
+        ratingCount?: number | null;
+        ratingError?: string | null;
+      };
       setCompletedAmount(data.capturedAmount ?? selectedProviderService?.service.priceRsd ?? completedAmount);
       const nextPayStatus: PaymentReservationStatus = paymentMethod === "CARD" && paymentStatus === "authorized"
         ? "captured"
@@ -1308,7 +1907,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         paymentStatus: nextPayStatus,
         completionPin,
       });
-      toast.success(`Usluga završena. Ocena ${rating}/5 je sačuvana.`);
+
+      if (data.ratingSaved) {
+        setRatingPersisted(true);
+        applyProviderRatingToUi(
+          typeof data.ratingAverage === "number" ? data.ratingAverage : rating,
+          typeof data.ratingCount === "number" ? data.ratingCount : 1
+        );
+        toast.success(`Usluga završena. Ocena ${rating}/5 je sačuvana.`);
+      } else {
+        setRatingPersisted(false);
+        toast.error(
+          data.ratingError
+            ? `Usluga je završena, ali ocena nije sačuvana: ${data.ratingError}`
+            : "Usluga je završena, ali ocena nije sačuvana. Pošaljite je sa završnog ekrana."
+        );
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Greška pri završetku.");
     } finally {
@@ -1328,7 +1942,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         .filter((job) => profile.acceptedCategories.includes(job.code))
         .map((job) => job.verticalCode)
     ));
-    setProfileVerticalCodes(verticalsFromSkills.length ? verticalsFromSkills : ["ROADSIDE"]);
+    setProfileVerticalCodes(verticalsFromSkills);
   }
 
   async function restoreHelperSession() {
@@ -1505,6 +2119,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }
 
   async function registerHelper() {
+    const nextErrors = {
+      name: nameFieldError(regName),
+      phone: phoneFieldError(regPhone),
+      password: passwordFieldError(regPassword),
+    };
+    setAuthErrors(nextErrors);
+    if (nextErrors.name || nextErrors.phone || nextErrors.password) {
+      toast.error("Proverite polja u formi.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`${API_URL}/api/v1/providers/register`, {
@@ -1531,8 +2155,14 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         refreshProviderServices(),
         refreshWallet(data.id),
       ]);
-      toast.success("Nalog je kreiran. Izaberite delatnosti i poslove na profilu.");
-      navigate("/dashboard/profile");
+      setOnboardingDone(false);
+      try {
+        localStorage.removeItem(ONBOARDING_DONE_KEY);
+      } catch {
+        // Ignore storage failures.
+      }
+      toast.success("Nalog je kreiran. Hajde da završimo podešavanje.");
+      navigate("/dashboard");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Registracija nije uspela.");
     } finally {
@@ -1541,6 +2171,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }
 
   async function loginHelper() {
+    const nextErrors = {
+      phone: phoneFieldError(loginPhone),
+      password: passwordFieldError(loginPassword),
+    };
+    setAuthErrors(nextErrors);
+    if (nextErrors.phone || nextErrors.password) {
+      toast.error("Proverite telefon i lozinku.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`${API_URL}/api/v1/providers/session`, {
@@ -1597,7 +2236,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       persistHelper(profile);
       await refreshWallet(profile.id);
       toast.success("Profil je sačuvan.");
-      navigate("/dashboard/profile");
+      const hasActiveService = providerServices.some((item) => item.active);
+      navigate(hasActiveService ? "/dashboard" : "/dashboard/services");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Čuvanje profila nije uspelo.");
     } finally {
@@ -1690,6 +2330,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         setServicePrice("");
         await refreshProviderServices();
         toast.success(`Usluga „${selectedService.label}“ je objavljena po ceni ${priceValue.toLocaleString("sr-RS")} RSD.`);
+        if (providerServices.filter((item) => item.active).length === 0) {
+          navigate("/dashboard");
+        }
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Dodavanje usluge nije uspelo.");
       } finally {
@@ -1770,7 +2413,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     };
     persistHelper(profile);
     setHelperOnline(next === "ONLINE_AVAILABLE");
-    if (next === "ONLINE_AVAILABLE") void refreshOpenRequests();
+    if (next === "ONLINE_AVAILABLE") {
+      finishOnboarding();
+      void refreshOpenRequests();
+    }
     toast.success(next === "ONLINE_AVAILABLE" ? "Sada ste dostupni za nove zahteve." : "Status: nedostupan.");
   }
 
@@ -1818,7 +2464,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         publish(location);
       }
 
-      void fetch(`${API_URL}/api/v1/requests/${id}/en-route`, { method: "POST" }).catch(() => undefined);
+      void fetch(`${API_URL}/api/v1/requests/${id}/en-route`, {
+        method: "POST",
+        credentials: "include",
+      }).catch(() => undefined);
       toast.success("Zahtev je prihvaćen. Lokacija se šalje vozaču uživo.");
       navigate("/dashboard/requests");
     } catch (e) {
@@ -1829,11 +2478,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }
 
   async function selfCompleteRequest(id: string) {
+    const pin = window.prompt("Unesite PIN završetka koji vidi korisnik:");
+    if (!pin) return;
     setHelperBusyId(id);
     try {
       const res = await fetch(`${API_URL}/api/v1/requests/${id}/provider-complete`, {
         method: "POST",
+        headers: { "content-type": "application/json" },
         credentials: "include",
+        body: JSON.stringify({ pin }),
       });
       if (!res.ok) throw new Error(await readError(res));
       await refreshHelperRequests();
@@ -1860,7 +2513,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     navigate("/login", { replace: true });
   }
 
-  const selected = homeJobs.find((item) => item.value === category || item.code === category);
+  const selected = homeJobsAll.find((item) => item.value === category || item.code === category);
   const qualifiedProviders = selected
     ? providerCatalog
       .map((item) => {
@@ -1868,16 +2521,31 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         const service = pickOfferServiceForCategory(catalogJobs, item.services, selected.value);
         // Show only when majstor is qualified AND has a priced service for THIS category.
         if (!hasSkill || !service) return null;
-        return { provider: item.provider, service };
+        const distanceKm = item.provider.latitude != null && item.provider.longitude != null
+          ? haversineKm(location.latitude, location.longitude, item.provider.latitude, item.provider.longitude)
+          : null;
+        return {
+          provider: item.provider,
+          service,
+          distanceKm,
+          etaMinutes: distanceKm != null ? etaFromDistanceKm(distanceKm) : null,
+        };
       })
-      .filter((item): item is SelectedProviderService => item !== null)
+      .filter((item): item is SelectedProviderService & { distanceKm: number | null; etaMinutes: number | null } => item !== null)
       .sort((left, right) => {
-        const leftDistance = left.provider.latitude != null && left.provider.longitude != null
-          ? haversineKm(location.latitude, location.longitude, left.provider.latitude, left.provider.longitude)
-          : Number.POSITIVE_INFINITY;
-        const rightDistance = right.provider.latitude != null && right.provider.longitude != null
-          ? haversineKm(location.latitude, location.longitude, right.provider.latitude, right.provider.longitude)
-          : Number.POSITIVE_INFINITY;
+        if (providerSort === "price") {
+          return left.service.priceRsd - right.service.priceRsd;
+        }
+        if (providerSort === "rating") {
+          const leftCount = left.provider.ratingCount ?? 0;
+          const rightCount = right.provider.ratingCount ?? 0;
+          if (leftCount <= 0 && rightCount <= 0) return 0;
+          if (leftCount <= 0) return 1;
+          if (rightCount <= 0) return -1;
+          return right.provider.ratingAverage - left.provider.ratingAverage;
+        }
+        const leftDistance = left.distanceKm ?? Number.POSITIVE_INFINITY;
+        const rightDistance = right.distanceKm ?? Number.POSITIVE_INFINITY;
         return leftDistance - rightDistance;
       })
     : [];
@@ -1912,6 +2580,23 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const needsHelperSetup = helperProfile
     ? providerServices.filter((item) => item.active).length === 0
     : false;
+  const onboardingStep: 1 | 2 | 3 | null = !helperProfile
+    ? null
+    : needsSkillsSetup
+      ? 1
+      : needsHelperSetup
+        ? 2
+        : (!helperOnline && !onboardingDone)
+          ? 3
+          : null;
+  const trackingTimelinePhase = timelinePhaseFromStatus(
+    screen === "waiting" ? "MATCHING" : tracking?.status ?? "ASSIGNED"
+  );
+
+  function finishOnboarding() {
+    saveOnboardingDone();
+    setOnboardingDone(true);
+  }
   const skillsMissingService = helperProfile
     ? helperProfile.acceptedCategories.filter((code) =>
       !providerServices.some((service) =>
@@ -1973,11 +2658,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       </header>
 
       {route === "home" && mode === "driver" && screen === "home" && (
-        <section className="home-hero home-hero--driver">
+        <section className="home-hero home-hero--driver anim-enter">
           <div className="hero-orb hero-orb--one" />
           <div className="hero-orb hero-orb--two" />
           <div className="hero-grid">
-            <div className="hero-copy">
+            <div className="hero-copy anim-enter anim-enter--delay-1">
               <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
               <span className="eyebrow"><span>●</span> Pomoć kad treba</span>
               <h1>Mirna glava.<br /><em>Brza pomoć.</em></h1>
@@ -1992,7 +2677,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
             </div>
 
-            <div className="quick-request" id="request-panel">
+            <div className="quick-request anim-enter anim-enter--delay-2" id="request-panel">
               <div className="quick-request__head">
                 <div>
                   <span className="form-kicker">Vaša lokacija</span>
@@ -2003,28 +2688,120 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 </span>
               </div>
 
+              {locationSource !== "gps" && (
+                <div className="location-cta">
+                  <div>
+                    <strong>Uključite tačnu lokaciju</strong>
+                    <p>Bez GPS-a udaljenosti i ETA mogu biti netačni.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn--primary btn--sm"
+                    onClick={() => void requestPreciseLocation()}
+                    disabled={locationBusy}
+                  >
+                    {locationBusy ? "Tražim…" : "Uključi GPS"}
+                  </button>
+                </div>
+              )}
+
               {!homeVertical && (
                 <>
                   <p className="quick-request__title">Šta vam treba?</p>
-                  <div className="category-grid category-grid--verticals">
-                    {catalogVerticals.map((vertical) => (
-                      <button
-                        key={vertical.code}
-                        className="cat"
-                        onClick={() => {
-                          setHomeVerticalCode(vertical.code);
-                          setCategory("");
-                          setSelectedProviderService(null);
-                        }}
-                      >
-                        <span className="cat__icon">{vertical.label.slice(0, 1)}</span>
-                        <span>
-                          <strong>{vertical.label}</strong>
-                          <small>{vertical.hint}</small>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  <label className="field home-search">
+                    <span className="sr-only">Pretraga delatnosti</span>
+                    <input
+                      value={homeSearch}
+                      onChange={(event) => setHomeSearch(event.target.value)}
+                      placeholder="Pretraži uslugu…"
+                      autoComplete="off"
+                    />
+                  </label>
+
+                  {showVerticalSearchResults ? (
+                    filteredVerticals.length === 0 ? (
+                      <div className="empty-state empty-state--actions">
+                        <p>Nema delatnosti za „{homeSearch.trim()}“.</p>
+                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => setHomeSearch("")}>
+                          Obriši pretragu
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="service-grid stagger-in" role="list">
+                        {filteredVerticals.map((vertical) => {
+                          const tileHint = verticalTileHint(vertical, catalogJobs, homeSearch);
+                          return (
+                            <button
+                              key={vertical.code}
+                              type="button"
+                              className="service-tile"
+                              role="listitem"
+                              onClick={() => {
+                                setHomeVerticalCode(vertical.code);
+                                setHomeSearch("");
+                                setCategory("");
+                                setSelectedProviderService(null);
+                              }}
+                            >
+                              <span className="service-tile__icon">
+                                <VerticalServiceIcon code={vertical.code} />
+                              </span>
+                              <span className="service-tile__copy">
+                                <strong>{vertical.label}</strong>
+                                {tileHint ? <small>{tileHint}</small> : null}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )
+                  ) : (
+                    <>
+                      <div className="service-tabs" role="tablist" aria-label="Grupe usluga">
+                        {HOME_VERTICAL_TABS.map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={homeVerticalTab === tab.id}
+                            className={homeVerticalTab === tab.id ? "service-tabs__btn service-tabs__btn--active" : "service-tabs__btn"}
+                            onClick={() => setHomeVerticalTab(tab.id)}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
+                      {visibleTabVerticals.length === 0 ? (
+                        <div className="empty-state empty-state--actions">
+                          <p>Nema usluga u ovoj grupi.</p>
+                        </div>
+                      ) : (
+                        <div className="service-grid stagger-in" key={homeVerticalTab} role="list">
+                          {visibleTabVerticals.map((vertical) => (
+                            <button
+                              key={vertical.code}
+                              type="button"
+                              className="service-tile"
+                              role="listitem"
+                              onClick={() => {
+                                setHomeVerticalCode(vertical.code);
+                                setCategory("");
+                                setSelectedProviderService(null);
+                              }}
+                            >
+                              <span className="service-tile__icon">
+                                <VerticalServiceIcon code={vertical.code} />
+                              </span>
+                              <span className="service-tile__copy">
+                                <strong>{vertical.label}</strong>
+                                {vertical.hint ? <small>{vertical.hint}</small> : null}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </>
               )}
 
@@ -2036,6 +2813,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       className="linkish"
                       onClick={() => {
                         setHomeVerticalCode("");
+                        setHomeSearch("");
                         setCategory("");
                         setSelectedProviderService(null);
                       }}
@@ -2045,42 +2823,128 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     <span className="home-step-bar__current">{homeVertical.label}</span>
                   </div>
                   <p className="quick-request__title">Koji posao vam treba?</p>
-                  <div className="category-grid">
-                    {homeJobs.map((item) => (
-                      <button
-                        key={item.value}
-                        className={category === item.value || category === item.code ? "cat cat--active" : "cat"}
-                        onClick={() => {
-                          setCategory(item.value);
-                          setSelectedProviderService(null);
-                        }}
-                      >
-                        <span className="cat__icon">{item.label.slice(0, 1)}</span>
-                        <span>
+                  <label className="field home-search">
+                    <span className="sr-only">Pretraga poslova</span>
+                    <input
+                      value={homeSearch}
+                      onChange={(event) => setHomeSearch(event.target.value)}
+                      placeholder={`Pretraži u „${homeVertical.label}“…`}
+                      autoComplete="off"
+                    />
+                  </label>
+                  {homeJobs.length === 0 ? (
+                    <div className="empty-state empty-state--actions">
+                      <p>
+                        {homeJobsAll.length === 0
+                          ? "Za ovu delatnost još nema poslova u katalogu."
+                          : `Nema poslova za „${homeSearch.trim()}“.`}
+                      </p>
+                      <div className="empty-state__actions">
+                        {homeSearch.trim() && (
+                          <button type="button" className="btn btn--ghost btn--sm" onClick={() => setHomeSearch("")}>
+                            Obriši pretragu
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => {
+                            setHomeVerticalCode("");
+                            setHomeSearch("");
+                            setCategory("");
+                          }}
+                        >
+                          Druga delatnost
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="job-chip-rail stagger-in" role="list">
+                      {homeJobs.map((item) => (
+                        <button
+                          key={item.value}
+                          type="button"
+                          role="listitem"
+                          className={category === item.value || category === item.code ? "job-chip job-chip--active" : "job-chip"}
+                          onClick={() => {
+                            setCategory(item.value);
+                            setSelectedProviderService(null);
+                          }}
+                        >
                           <strong>{item.label}</strong>
                           <small>{item.hint}</small>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
 
               {selected && (
-                <div className="provider-picker">
-                  <p className="provider-picker__title">
-                    Dostupni majstori za {selected.label}
-                  </p>
-                  {qualifiedProviders.length === 0 && (
-                    <p className="empty-state">
-                      Trenutno nema dostupnih majstora kvalifikovanih za ovaj posao.
+                <div className="provider-picker anim-enter">
+                  <div className="provider-picker__head">
+                    <p className="provider-picker__title">
+                      Dostupni majstori za {selected.label}
                     </p>
-                  )}
-                  {qualifiedProviders.map(({ provider, service }) => {
-                    const distanceKm = provider.latitude != null && provider.longitude != null
-                      ? haversineKm(location.latitude, location.longitude, provider.latitude, provider.longitude)
-                      : null;
-                    return (
+                    {qualifiedProviders.length > 1 && (
+                      <div className="provider-sort" role="group" aria-label="Sortiranje majstora">
+                        {([
+                          ["distance", "Najbliži"],
+                          ["price", "Najjeftiniji"],
+                          ["rating", "Najbolje ocenjeni"],
+                        ] as const).map(([value, label]) => (
+                          <button
+                            key={value}
+                            type="button"
+                            className={providerSort === value ? "provider-sort__btn provider-sort__btn--active" : "provider-sort__btn"}
+                            onClick={() => setProviderSort(value)}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  {qualifiedProviders.length === 0 ? (
+                    <div className="empty-state empty-state--actions">
+                      <p>Trenutno nema dostupnih majstora za ovaj posao.</p>
+                      <div className="empty-state__actions">
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => {
+                            setCategory("");
+                            setSelectedProviderService(null);
+                          }}
+                        >
+                          Drugi posao
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => {
+                            setHomeVerticalCode("");
+                            setHomeSearch("");
+                            setCategory("");
+                            setSelectedProviderService(null);
+                          }}
+                        >
+                          Druga delatnost
+                        </button>
+                        {locationSource !== "gps" && (
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--sm"
+                            onClick={() => void requestPreciseLocation()}
+                            disabled={locationBusy}
+                          >
+                            {locationBusy ? "Tražim…" : "Uključi GPS"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    qualifiedProviders.map(({ provider, service, distanceKm, etaMinutes }) => (
                       <button
                         key={provider.id}
                         className="provider-choice"
@@ -2097,14 +2961,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                             {providerRoleLabel(provider.type, provider.tier)}
                             {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
                             {distanceKm != null ? ` · ${formatDistanceKm(distanceKm)}` : ""}
-                            {" · ★ "}
-                            {provider.ratingAverage.toFixed(1)}
+                            {etaMinutes != null ? ` · ~${etaMinutes} min` : ""}
+                            {" · "}
+                            {formatProviderRating(provider.ratingAverage, provider.ratingCount)}
                           </small>
                         </span>
                         <b>{service.priceRsd.toLocaleString("sr-RS")} RSD</b>
                       </button>
-                    );
-                  })}
+                    ))
+                  )}
                 </div>
               )}
               <p className="secure-note">Majstor mora da prihvati zahtev pre nego što krene ka vama.</p>
@@ -2129,7 +2994,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           onClick={() => !loading && setSelectedProviderService(null)}
         >
           <div
-            className="request-modal"
+            className="request-modal anim-pop"
             role="dialog"
             aria-modal="true"
             aria-labelledby="request-modal-title"
@@ -2143,15 +3008,40 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   className="request-modal__avatar"
                 />
                 <div>
-                  <span className="form-kicker">Potvrda zahteva</span>
+                  <span className="form-kicker">Profil majstora</span>
                   <h2 id="request-modal-title">{selectedProviderService.provider.name}</h2>
                   <p>
                     {providerRoleLabel(selectedProviderService.provider.type, selectedProviderService.provider.tier)}
                     {selectedProviderService.provider.serviceArea ? ` · ${selectedProviderService.provider.serviceArea}` : ""}
                     {" · ★ "}
-                    {selectedProviderService.provider.ratingAverage.toFixed(1)}
+                    {formatProviderRating(
+                      selectedProviderService.provider.ratingAverage,
+                      selectedProviderService.provider.ratingCount
+                    )}
                   </p>
                 </div>
+              </div>
+            </div>
+
+            <div className="provider-preview">
+              {selectedProviderService.provider.bio?.trim() ? (
+                <p className="provider-preview__bio">{selectedProviderService.provider.bio.trim()}</p>
+              ) : (
+                <p className="provider-preview__bio provider-preview__bio--muted">
+                  Majstor još nije dodao opis profila.
+                </p>
+              )}
+              <div className="provider-preview__meta">
+                <span>Radijus {selectedProviderService.provider.serviceRadiusKm} km</span>
+                {selectedProviderService.provider.serviceArea?.trim() && (
+                  <span>{selectedProviderService.provider.serviceArea.trim()}</span>
+                )}
+                <span>
+                  {formatProviderRating(
+                    selectedProviderService.provider.ratingAverage,
+                    selectedProviderService.provider.ratingCount
+                  )}
+                </span>
               </div>
             </div>
 
@@ -2222,11 +3112,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       )}
 
       {mode === "helper" && helperScreen === "auth" && (
-        <section className="home-hero home-hero--helper">
+        <section className="home-hero home-hero--helper anim-enter">
           <div className="hero-orb hero-orb--one" />
           <div className="hero-orb hero-orb--two" />
           <div className="hero-grid hero-grid--helper">
-            <div className="hero-copy">
+            <div className="hero-copy anim-enter anim-enter--delay-1">
               <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
               <span className="eyebrow"><span>●</span> Za majstore i putnu pomoć</span>
               <h1>Vaš zanat.<br /><em>Vaša zona.</em></h1>
@@ -2240,7 +3130,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
             </div>
 
-            <div className="auth-panel">
+            <div className="auth-panel anim-enter anim-enter--delay-2">
               <div className="auth-panel__head">
                 <span className="form-kicker">Nalog majstora</span>
                 <h2>{helperAuthMode === "login" ? "Prijavite se" : "Kreirajte nalog"}</h2>
@@ -2254,13 +3144,19 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               <div className="auth-tabs">
                 <button
                   className={helperAuthMode === "login" ? "auth-tab auth-tab--active" : "auth-tab"}
-                  onClick={() => setHelperAuthMode("login")}
+                  onClick={() => {
+                    setHelperAuthMode("login");
+                    setAuthErrors({});
+                  }}
                 >
                   Prijava
                 </button>
                 <button
                   className={helperAuthMode === "register" ? "auth-tab auth-tab--active" : "auth-tab"}
-                  onClick={() => setHelperAuthMode("register")}
+                  onClick={() => {
+                    setHelperAuthMode("register");
+                    setAuthErrors({});
+                  }}
                 >
                   Registracija
                 </button>
@@ -2268,28 +3164,40 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
               {helperAuthMode === "login" && (
                 <div className="auth-panel__form">
-                  <label className="field">
+                  <label className={authErrors.phone ? "field field--invalid" : "field"}>
                     <span>Telefon</span>
                     <input
                       value={loginPhone}
-                      onChange={(e) => setLoginPhone(e.target.value)}
+                      onChange={(e) => {
+                        setLoginPhone(e.target.value);
+                        setAuthErrors((current) => ({ ...current, phone: null }));
+                      }}
+                      onBlur={() => setAuthErrors((current) => ({ ...current, phone: phoneFieldError(loginPhone) }))}
                       placeholder="06x xxx xxxx"
                       inputMode="tel"
+                      autoComplete="tel"
                     />
+                    {authErrors.phone && <small className="field-error">{authErrors.phone}</small>}
                   </label>
-                  <label className="field">
+                  <label className={authErrors.password ? "field field--invalid" : "field"}>
                     <span>Lozinka</span>
                     <input
                       type="password"
                       value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
+                      onChange={(e) => {
+                        setLoginPassword(e.target.value);
+                        setAuthErrors((current) => ({ ...current, password: null }));
+                      }}
+                      onBlur={() => setAuthErrors((current) => ({ ...current, password: passwordFieldError(loginPassword) }))}
                       placeholder="Minimum 8 karaktera"
+                      autoComplete="current-password"
                     />
+                    {authErrors.password && <small className="field-error">{authErrors.password}</small>}
                   </label>
                   <button
                     className="btn btn--primary btn--block"
                     onClick={loginHelper}
-                    disabled={loading || loginPhone.trim().length < 8 || loginPassword.length < 8}
+                    disabled={loading}
                   >
                     {loading ? "Prijavljujem..." : "Prijavi se"}
                   </button>
@@ -2298,32 +3206,50 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
               {helperAuthMode === "register" && (
                 <div className="auth-panel__form">
-                  <label className="field">
+                  <label className={authErrors.name ? "field field--invalid" : "field"}>
                     <span>Ime / naziv</span>
                     <input
                       value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
+                      onChange={(e) => {
+                        setRegName(e.target.value);
+                        setAuthErrors((current) => ({ ...current, name: null }));
+                      }}
+                      onBlur={() => setAuthErrors((current) => ({ ...current, name: nameFieldError(regName) }))}
                       placeholder="npr. Marko Pomoć"
                       maxLength={80}
+                      autoComplete="name"
                     />
+                    {authErrors.name && <small className="field-error">{authErrors.name}</small>}
                   </label>
-                  <label className="field">
+                  <label className={authErrors.phone ? "field field--invalid" : "field"}>
                     <span>Telefon</span>
                     <input
                       value={regPhone}
-                      onChange={(e) => setRegPhone(e.target.value)}
+                      onChange={(e) => {
+                        setRegPhone(e.target.value);
+                        setAuthErrors((current) => ({ ...current, phone: null }));
+                      }}
+                      onBlur={() => setAuthErrors((current) => ({ ...current, phone: phoneFieldError(regPhone) }))}
                       placeholder="06x xxx xxxx"
                       inputMode="tel"
+                      autoComplete="tel"
                     />
+                    {authErrors.phone && <small className="field-error">{authErrors.phone}</small>}
                   </label>
-                  <label className="field">
+                  <label className={authErrors.password ? "field field--invalid" : "field"}>
                     <span>Lozinka</span>
                     <input
                       type="password"
                       value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
+                      onChange={(e) => {
+                        setRegPassword(e.target.value);
+                        setAuthErrors((current) => ({ ...current, password: null }));
+                      }}
+                      onBlur={() => setAuthErrors((current) => ({ ...current, password: passwordFieldError(regPassword) }))}
                       placeholder="Minimum 8 karaktera"
+                      autoComplete="new-password"
                     />
+                    {authErrors.password && <small className="field-error">{authErrors.password}</small>}
                   </label>
                   <label className="field">
                     <span>Radijus usluge (km)</span>
@@ -2341,7 +3267,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <button
                     className="btn btn--primary btn--block"
                     onClick={registerHelper}
-                    disabled={loading || regName.trim().length < 2 || regPhone.trim().length < 8 || regPassword.length < 8}
+                    disabled={loading}
                   >
                     {loading ? "Kreiram nalog..." : "Registruj se kao majstor"}
                   </button>
@@ -2653,6 +3579,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             <button className="linkish" onClick={() => setScreen("home")}>Nazad</button>
             <h2>Potvrda zahteva</h2>
             <p className="muted">{selected?.label} · {selected?.hint}</p>
+            {customerUser ? (
+              <p className="muted">Prijavljeni: {customerUser.phone}</p>
+            ) : (
+              <p className="muted">Pre slanja zahteva potrebna je prijava SMS kodom.</p>
+            )}
             <div className="quote-grid">
               <div>
                 <div className="mega">{quote.amount.toLocaleString("sr-RS")} RSD</div>
@@ -2664,15 +3595,79 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
             </div>
             {quote.surchargeNote && <p className="note">{quote.surchargeNote}</p>}
-            <button className="btn btn--primary btn--block" onClick={sendRequest} disabled={loading}>
+            <button className="btn btn--primary btn--block" onClick={() => void sendRequest()} disabled={loading}>
               {loading ? "Šaljem..." : "Pošalji zahtev"}
             </button>
             <button className="btn btn--ghost btn--block" onClick={() => setScreen("home")}>Otkaži</button>
           </section>
         )}
 
+        {customerOtpOpen && (
+          <div className="request-modal-backdrop" role="dialog" aria-modal="true" aria-label="Prijava SMS kodom">
+            <section className="request-modal">
+              <div className="request-modal__head">
+                <h2>Prijava</h2>
+                <p>Potvrdite broj telefona da biste poslali zahtev.</p>
+              </div>
+              {customerOtpStep === "phone" ? (
+                <label className="field">
+                  <span>Telefon</span>
+                  <input
+                    value={customerPhone}
+                    onChange={(event) => setCustomerPhone(event.target.value)}
+                    placeholder="06x xxx xxxx"
+                    autoComplete="tel"
+                  />
+                </label>
+              ) : (
+                <label className="field">
+                  <span>SMS kod</span>
+                  <input
+                    value={customerOtpCode}
+                    onChange={(event) => setCustomerOtpCode(event.target.value)}
+                    placeholder="6 cifara"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                  />
+                </label>
+              )}
+              <div className="request-modal__actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => {
+                    setCustomerOtpOpen(false);
+                    setPendingSendAfterAuth(false);
+                  }}
+                >
+                  Otkaži
+                </button>
+                {customerOtpStep === "phone" ? (
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={customerOtpBusy || !customerPhone.trim()}
+                    onClick={() => void sendCustomerOtp()}
+                  >
+                    {customerOtpBusy ? "Šaljem…" : "Pošalji kod"}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    disabled={customerOtpBusy || customerOtpCode.trim().length < 4}
+                    onClick={() => void verifyCustomerOtp()}
+                  >
+                    {customerOtpBusy ? "Proveravam…" : "Potvrdi"}
+                  </button>
+                )}
+              </div>
+            </section>
+          </div>
+        )}
+
         {mode === "driver" && screen === "waiting" && (
-          <section className="panel panel--waiting">
+          <section className="panel panel--waiting anim-enter">
             <header className="waiting-head">
               <div className="radar" aria-hidden="true">
                 <span />
@@ -2688,6 +3683,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 </p>
               </div>
             </header>
+
+            <RequestStatusTimeline phase="waiting" />
 
             <div className="detail-table" role="table" aria-label="Pregled zahteva">
               <div className="detail-table__row" role="row">
@@ -2740,14 +3737,14 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         )}
 
         {mode === "driver" && screen === "tracking" && provider && (
-          <section className="panel panel--tracking">
+          <section className="panel panel--tracking anim-enter">
             <header className="tracking-head">
               <div className="provider-row">
                 <ProfileAvatar name={provider.name} avatarUrl={provider.avatarUrl} className="avatar" />
                 <div className="provider-row__copy">
                   <strong>{provider.name}</strong>
                   <div className="muted">
-                    ★ {provider.rating.toFixed(1)} · {requestStatusLabel(tracking?.status ?? "ASSIGNED")}
+                    {formatProviderRating(provider.rating)} · {requestStatusLabel(tracking?.status ?? "ASSIGNED")}
                   </div>
                 </div>
                 <div className="eta-pill">
@@ -2755,6 +3752,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <span>{(liveEta ?? 0) === 0 ? "stigao" : "min"}</span>
                 </div>
               </div>
+              <RequestStatusTimeline phase={trackingTimelinePhase} />
               <div className="tracking-stats" role="group" aria-label="Detalji praćenja">
                 <article>
                   <span>Udaljenost</span>
@@ -2845,14 +3843,43 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
         {mode === "driver" && screen === "complete" && (
           <section className="panel panel--narrow panel--center">
+            <RequestStatusTimeline phase="complete" />
             <p className="eyebrow">Završeno</p>
             <h2>Hvala</h2>
             <p className="muted">Usluga {activeServiceLabel} je uspešno završena.</p>
             {completedAmount > 0 && (
               <div className="mega">{completedAmount.toLocaleString("sr-RS")} RSD</div>
             )}
-            {rating > 0 && (
+            {ratingPersisted && rating > 0 ? (
               <p className="complete-rating-note">Vaša ocena: {"★".repeat(rating)}{"☆".repeat(5 - rating)} ({rating}/5)</p>
+            ) : (
+              <div className="tracking-footer">
+                <p className="tracking-footer__label">Ocena usluge <em>(obavezno)</em></p>
+                <div className="stars" role="group" aria-label="Ocena od 1 do 5">
+                  {[1, 2, 3, 4, 5].map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className={rating >= value ? "star star--on" : "star"}
+                      onClick={() => setRating(value)}
+                      aria-label={`Ocena ${value}`}
+                      aria-pressed={rating === value}
+                    >
+                      ★
+                    </button>
+                  ))}
+                </div>
+                <p className="tracking-footer__hint">
+                  {rating > 0 ? `Izabrano: ${rating}/5` : "Dodirnite zvezde da ocenite majstora."}
+                </p>
+                <button
+                  className="btn btn--primary btn--block"
+                  onClick={() => void submitCompletedRating()}
+                  disabled={loading || rating < 1}
+                >
+                  {loading ? "Čuvam ocenu..." : "Pošalji ocenu"}
+                </button>
+              </div>
             )}
             <p className="complete-pay-note">
               {paymentMethodLabel(paymentMethod)} · {paymentStatusLabel(paymentMethod, paymentStatus)}
@@ -2925,7 +3952,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         )}
 
         {mode === "helper" && helperScreen === "dashboard" && helperProfile && (
-          <section className="dashboard">
+          <section className="dashboard anim-enter">
             <aside className="dashboard-sidebar">
               <div className="dashboard-person">
                 <ProfileAvatar
@@ -2985,35 +4012,55 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
               {dashboardTab === "overview" && (
                 <>
-                  {needsSkillsSetup && (
-                    <div className="setup-banner">
-                      <div>
-                        <strong>Dopunite profil</strong>
-                        <p>Obavezno izaberite bar jednu veštinu da biste primali zahteve.</p>
+                  {onboardingStep && (
+                    <section className="onboarding-card">
+                      <div className="onboarding-card__head">
+                        <div>
+                          <span className="form-kicker">Brzo podešavanje</span>
+                          <h3>
+                            {onboardingStep === 1 && "Izaberite šta radite"}
+                            {onboardingStep === 2 && "Objavite bar jednu cenu"}
+                            {onboardingStep === 3 && "Uključite dostupnost"}
+                          </h3>
+                        </div>
                       </div>
-                      <button className="btn btn--primary" onClick={() => navigate("/dashboard/profile")}>
-                        Otvori profil
-                      </button>
-                    </div>
-                  )}
-                  {!needsSkillsSetup && needsHelperSetup && (
-                    <div className="setup-banner">
-                      <div>
-                        <strong>Još niste vidljivi vozačima</strong>
-                        <p>Dodajte bar jednu aktivnu uslugu i uključite dostupnost.</p>
+                      <SetupProgress step={onboardingStep} />
+                      <p className="onboarding-card__copy">
+                        {onboardingStep === 1 && "Delatnosti i poslovi određuju koje zahteve vidite."}
+                        {onboardingStep === 2 && "Bez aktivne usluge sa cenom nećete biti vidljivi korisnicima."}
+                        {onboardingStep === 3 && "Kad ste dostupni, primáte nove zahteve u svom radijusu."}
+                      </p>
+                      <div className="onboarding-card__actions">
+                        {onboardingStep === 1 && (
+                          <button className="btn btn--primary" onClick={() => navigate("/dashboard/profile")}>
+                            Nastavi na delatnosti
+                          </button>
+                        )}
+                        {onboardingStep === 2 && (
+                          <button className="btn btn--primary" onClick={() => navigate("/dashboard/services")}>
+                            Nastavi na cene
+                          </button>
+                        )}
+                        {onboardingStep === 3 && (
+                          <>
+                            <button className="btn btn--primary" onClick={() => void toggleHelperOnline()}>
+                              Uključi dostupnost
+                            </button>
+                            <button className="btn btn--ghost" onClick={finishOnboarding}>
+                              Kasnije
+                            </button>
+                          </>
+                        )}
                       </div>
-                      <button className="btn btn--primary" onClick={() => navigate("/dashboard/services")}>
-                        Dodaj uslugu
-                      </button>
-                    </div>
+                    </section>
                   )}
-                  {!needsSkillsSetup && !needsHelperSetup && missingServiceLabels.length > 0 && (
+                  {!onboardingStep && missingServiceLabels.length > 0 && (
                     <div className="setup-banner setup-banner--info">
                       <div>
-                        <strong>Nedostaje cena za neke veštine</strong>
+                        <strong>Nedostaje cena za neke poslove</strong>
                         <p>
-                          Imate veštine bez objavljene usluge: {missingServiceLabels.join(", ")}.
-                          Objavite cenu da budete vidljivi za te kvarove.
+                          Imate poslove bez objavljene usluge: {missingServiceLabels.join(", ")}.
+                          Objavite cenu da budete vidljivi za te zahteve.
                         </p>
                       </div>
                       <button className="btn btn--primary" onClick={() => navigate("/dashboard/services")}>
@@ -3043,8 +4090,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     </article>
                     <article>
                       <span>Ocena</span>
-                      <strong>{helperProfile.ratingAverage.toFixed(1)}</strong>
-                      <small>Prosek vozača</small>
+                      <strong>
+                        {formatProviderRating(helperProfile.ratingAverage, helperProfile.ratingCount)}
+                      </strong>
+                      <small>Prosek od klijenata</small>
                     </article>
                   </div>
 
@@ -3148,6 +4197,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
               {dashboardTab === "services" && (
                 <div className="dashboard-grid dashboard-grid--services">
+                  {onboardingStep && (
+                    <div className="onboarding-inline field--wide">
+                      <SetupProgress step={onboardingStep === 1 ? 1 : 2} />
+                      <p className="note">Korak 2: objavite bar jednu uslugu sa cenom, zatim uključite dostupnost.</p>
+                    </div>
+                  )}
                   <section className="dashboard-card dashboard-card--services-list">
                     <div className="dashboard-card__head">
                       <div>
@@ -3337,6 +4392,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
               {dashboardTab === "profile" && (
                 <div className="profile-page">
+                  {onboardingStep && (
+                    <div className="onboarding-inline">
+                      <SetupProgress step={onboardingStep === 1 ? 1 : onboardingStep} />
+                      <p className="note">Korak 1: izaberite delatnosti i poslove, sačuvajte profil, pa objavite cene.</p>
+                    </div>
+                  )}
                   <section className="dashboard-card profile-hero">
                     <div className="profile-hero__media">
                       <label className={loading ? "profile-photo profile-photo--busy" : "profile-photo"}>
@@ -3379,7 +4440,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       <div className="profile-hero__meta">
                         <span>{helperOnline ? "Dostupan" : "Nedostupan"}</span>
                         <i />
-                        <span>★ {helperProfile.ratingAverage.toFixed(1)}</span>
+                        <span>
+                          {formatProviderRating(helperProfile.ratingAverage, helperProfile.ratingCount)}
+                        </span>
                         <i />
                         <span>{profileRadius} km</span>
                       </div>

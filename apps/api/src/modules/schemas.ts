@@ -111,7 +111,7 @@ export const requestSchema = z.object({
 });
 
 export const acceptSchema = z.object({
-  providerId: z.string().min(1),
+  providerId: z.string().min(1).optional(),
   offerId: z.string().optional()
 });
 
@@ -126,4 +126,9 @@ export const completionSchema = z.object({
   pin: z.string().min(4).max(6),
   rating: z.number().int().min(1).max(5).optional(),
   comment: z.string().optional()
+});
+
+export const ratingSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().max(2000).optional()
 });

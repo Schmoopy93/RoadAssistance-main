@@ -1,4 +1,7 @@
-import { createHash, randomInt, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { createSmsSender, SmsNotConfiguredError } from "./sms.service.js";
+
+export { SmsNotConfiguredError };
 
 export type AccountStatus = "ACTIVE" | "FLAGGED" | "BANNED_CASH";
 export type UserRole = "CUSTOMER" | "PROVIDER" | "OPERATOR" | "ADMIN";
@@ -39,6 +42,7 @@ export interface OtpSendResult {
 
 export interface OtpVerifyResult {
   sessionToken: string;
+  expiresAt: Date;
   user: AuthUser;
   vehicle: VehicleProfile | null;
 }
@@ -53,8 +57,9 @@ interface OtpChallenge {
 }
 
 interface SessionRecord {
-  token: string;
+  tokenHash: string;
   userId: string;
+  expiresAt: Date;
   createdAt: Date;
 }
 
@@ -110,10 +115,15 @@ export class UnauthorizedSessionError extends Error {
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PHONE_OTP_ISSUER = "phone-otp";
 
 function hashOtp(phone: string, code: string): string {
   return createHash("sha256").update(`${phone}:${code}`).digest("hex");
+}
+
+function hashSessionToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
 }
 
 export function normalizePhone(raw: string): string {
@@ -139,7 +149,24 @@ function generateOtpCode(): string {
   return String(randomInt(0, 1_000_000)).padStart(6, "0");
 }
 
-class InMemoryAuthRepository {
+function includeDebugCode(): boolean {
+  return process.env.NODE_ENV !== "production";
+}
+
+interface AuthRepository {
+  sendOtp(phone: string, includeDebugCode: boolean): Promise<{ result: OtpSendResult; code: string }>;
+  verifyOtp(phone: string, code: string): Promise<OtpVerifyResult>;
+  getUser(userId: string): Promise<AuthUser>;
+  resolveSession(sessionToken: string): Promise<AuthUser>;
+  setAccountStatus(userId: string, status: AccountStatus): Promise<AuthUser>;
+  getVehicle(userId: string): Promise<VehicleProfile | null>;
+  upsertVehicle(
+    userId: string,
+    input: Omit<VehicleProfile, "userId" | "updatedAt">
+  ): Promise<VehicleProfile>;
+}
+
+class InMemoryAuthRepository implements AuthRepository {
   private readonly usersById = new Map<string, AuthUser>();
   private readonly userIdByPhone = new Map<string, string>();
   private readonly vehicles = new Map<string, VehicleProfile>();
@@ -148,7 +175,7 @@ class InMemoryAuthRepository {
   private readonly sessions = new Map<string, SessionRecord>();
   private readonly identities = new Map<string, { userId: string; issuer: string; subject: string }>();
 
-  async sendOtp(phone: string, includeDebugCode: boolean): Promise<OtpSendResult> {
+  async sendOtp(phone: string, debug: boolean): Promise<{ result: OtpSendResult; code: string }> {
     const existingId = this.latestChallengeByPhone.get(phone);
     if (existingId) {
       const existing = this.challenges.get(existingId);
@@ -173,10 +200,13 @@ class InMemoryAuthRepository {
     this.latestChallengeByPhone.set(phone, challenge.id);
 
     return {
-      challengeId: challenge.id,
-      phone,
-      expiresAt: challenge.expiresAt,
-      debugCode: includeDebugCode ? code : undefined,
+      code,
+      result: {
+        challengeId: challenge.id,
+        phone,
+        expiresAt: challenge.expiresAt,
+        debugCode: debug ? code : undefined,
+      },
     };
   }
 
@@ -233,15 +263,18 @@ class InMemoryAuthRepository {
       this.usersById.set(userId, user);
     }
 
-    const sessionToken = randomUUID();
-    this.sessions.set(sessionToken, {
-      token: sessionToken,
+    const sessionToken = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    this.sessions.set(hashSessionToken(sessionToken), {
+      tokenHash: hashSessionToken(sessionToken),
       userId,
+      expiresAt,
       createdAt: now,
     });
 
     return {
       sessionToken,
+      expiresAt,
       user,
       vehicle: this.vehicles.get(userId) ?? null,
     };
@@ -254,8 +287,10 @@ class InMemoryAuthRepository {
   }
 
   async resolveSession(sessionToken: string): Promise<AuthUser> {
-    const session = this.sessions.get(sessionToken);
-    if (!session) throw new UnauthorizedSessionError();
+    const session = this.sessions.get(hashSessionToken(sessionToken));
+    if (!session || session.expiresAt.getTime() < Date.now()) {
+      throw new UnauthorizedSessionError();
+    }
     return this.getUser(session.userId);
   }
 
@@ -289,15 +324,261 @@ class InMemoryAuthRepository {
   }
 }
 
-const repository = new InMemoryAuthRepository();
+class PrismaAuthRepository implements AuthRepository {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  constructor(private readonly prisma: any) {}
 
-function includeDebugCode(): boolean {
-  return process.env.NODE_ENV !== "production";
+  private mapUser(row: {
+    id: string;
+    phone: string | null;
+    role: UserRole;
+    status: AccountStatus;
+    createdAt: Date;
+    updatedAt: Date;
+  }): AuthUser {
+    return {
+      id: row.id,
+      phone: row.phone ?? "",
+      role: row.role,
+      status: row.status,
+      phoneVerifiedAt: row.updatedAt,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
+  async sendOtp(phone: string, debug: boolean): Promise<{ result: OtpSendResult; code: string }> {
+    const latest = await this.prisma.otpChallenge.findFirst({
+      where: { phone, consumedAt: null },
+      orderBy: { createdAt: "desc" },
+    });
+    if (
+      latest &&
+      Date.now() - (latest.expiresAt.getTime() - OTP_TTL_MS) < OTP_RESEND_COOLDOWN_MS
+    ) {
+      throw new OtpRateLimitError();
+    }
+
+    const code = generateOtpCode();
+    const challenge = await this.prisma.otpChallenge.create({
+      data: {
+        phone,
+        codeHash: hashOtp(phone, code),
+        expiresAt: new Date(Date.now() + OTP_TTL_MS),
+        attempts: 0,
+      },
+    });
+
+    return {
+      code,
+      result: {
+        challengeId: challenge.id,
+        phone,
+        expiresAt: challenge.expiresAt,
+        debugCode: debug ? code : undefined,
+      },
+    };
+  }
+
+  async verifyOtp(phone: string, code: string): Promise<OtpVerifyResult> {
+    const challenge = await this.prisma.otpChallenge.findFirst({
+      where: { phone, consumedAt: null },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!challenge || challenge.expiresAt.getTime() < Date.now()) {
+      throw new OtpExpiredError();
+    }
+    if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
+      throw new OtpInvalidError();
+    }
+
+    await this.prisma.otpChallenge.update({
+      where: { id: challenge.id },
+      data: { attempts: challenge.attempts + 1 },
+    });
+
+    if (challenge.codeHash !== hashOtp(phone, code)) {
+      throw new OtpInvalidError();
+    }
+
+    await this.prisma.otpChallenge.update({
+      where: { id: challenge.id },
+      data: { consumedAt: new Date() },
+    });
+
+    let user = await this.prisma.user.findUnique({ where: { phone } });
+    if (!user) {
+      user = await this.prisma.user.create({
+        data: {
+          phone,
+          role: "CUSTOMER",
+          status: "ACTIVE",
+          authIdentities: {
+            create: {
+              issuer: PHONE_OTP_ISSUER,
+              subject: phone,
+              status: "VERIFIED",
+              verifiedAt: new Date(),
+            },
+          },
+        },
+      });
+    } else {
+      await this.prisma.authIdentity.upsert({
+        where: {
+          issuer_subject: { issuer: PHONE_OTP_ISSUER, subject: phone },
+        },
+        create: {
+          userId: user.id,
+          issuer: PHONE_OTP_ISSUER,
+          subject: phone,
+          status: "VERIFIED",
+          verifiedAt: new Date(),
+        },
+        update: {
+          status: "VERIFIED",
+          verifiedAt: new Date(),
+        },
+      });
+    }
+
+    const sessionToken = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    await this.prisma.customerSession.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashSessionToken(sessionToken),
+        expiresAt,
+      },
+    });
+
+    const vehicleRow = await this.prisma.vehicleProfile.findUnique({ where: { userId: user.id } });
+    return {
+      sessionToken,
+      expiresAt,
+      user: this.mapUser(user),
+      vehicle: vehicleRow
+        ? {
+            userId: vehicleRow.userId,
+            make: vehicleRow.make,
+            model: vehicleRow.model,
+            fuelType: vehicleRow.fuelType as FuelType,
+            licensePlateOptional: vehicleRow.licensePlateOptional ?? undefined,
+            updatedAt: vehicleRow.updatedAt,
+          }
+        : null,
+    };
+  }
+
+  async getUser(userId: string): Promise<AuthUser> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UserNotFoundError(userId);
+    return this.mapUser(user);
+  }
+
+  async resolveSession(sessionToken: string): Promise<AuthUser> {
+    const session = await this.prisma.customerSession.findUnique({
+      where: { tokenHash: hashSessionToken(sessionToken) },
+      include: { user: true },
+    });
+    if (!session || session.expiresAt.getTime() < Date.now()) {
+      throw new UnauthorizedSessionError();
+    }
+    return this.mapUser(session.user);
+  }
+
+  async setAccountStatus(userId: string, status: AccountStatus): Promise<AuthUser> {
+    const user = await this.prisma.user.update({
+      where: { id: userId },
+      data: { status },
+    });
+    return this.mapUser(user);
+  }
+
+  async getVehicle(userId: string): Promise<VehicleProfile | null> {
+    await this.getUser(userId);
+    const vehicleRow = await this.prisma.vehicleProfile.findUnique({ where: { userId } });
+    if (!vehicleRow) return null;
+    return {
+      userId: vehicleRow.userId,
+      make: vehicleRow.make,
+      model: vehicleRow.model,
+      fuelType: vehicleRow.fuelType as FuelType,
+      licensePlateOptional: vehicleRow.licensePlateOptional ?? undefined,
+      updatedAt: vehicleRow.updatedAt,
+    };
+  }
+
+  async upsertVehicle(
+    userId: string,
+    input: Omit<VehicleProfile, "userId" | "updatedAt">
+  ): Promise<VehicleProfile> {
+    await this.getUser(userId);
+    const vehicleRow = await this.prisma.vehicleProfile.upsert({
+      where: { userId },
+      create: {
+        userId,
+        make: input.make.trim(),
+        model: input.model.trim(),
+        fuelType: input.fuelType,
+        licensePlateOptional: input.licensePlateOptional?.trim() || null,
+      },
+      update: {
+        make: input.make.trim(),
+        model: input.model.trim(),
+        fuelType: input.fuelType,
+        licensePlateOptional: input.licensePlateOptional?.trim() || null,
+      },
+    });
+    return {
+      userId: vehicleRow.userId,
+      make: vehicleRow.make,
+      model: vehicleRow.model,
+      fuelType: vehicleRow.fuelType as FuelType,
+      licensePlateOptional: vehicleRow.licensePlateOptional ?? undefined,
+      updatedAt: vehicleRow.updatedAt,
+    };
+  }
+}
+
+const memoryRepository = new InMemoryAuthRepository();
+let repositoryPromise: Promise<AuthRepository> | null = null;
+
+async function getRepository(): Promise<AuthRepository> {
+  if (!repositoryPromise) {
+    repositoryPromise = (async () => {
+      const useDatabase =
+        process.env.USE_DATABASE === "true" && Boolean(process.env.DATABASE_URL);
+      if (!useDatabase) return memoryRepository;
+      try {
+        const { PrismaPg } = await import("@prisma/adapter-pg");
+        const { PrismaClient } = await import("../generated/prisma/client.js");
+        const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
+        const prisma = new PrismaClient({ adapter });
+        await prisma.$connect();
+        return new PrismaAuthRepository(prisma);
+      } catch (error) {
+        if (process.env.NODE_ENV === "production") throw error;
+        console.warn("[auth] PostgreSQL unavailable, using in-memory auth:", (error as Error).message);
+        return memoryRepository;
+      }
+    })();
+  }
+  return repositoryPromise;
 }
 
 export async function sendOtp(phoneRaw: string): Promise<OtpSendResult> {
   const phone = normalizePhone(phoneRaw);
-  return repository.sendOtp(phone, includeDebugCode());
+  const repo = await getRepository();
+  const { result, code } = await repo.sendOtp(phone, includeDebugCode());
+  try {
+    const sms = createSmsSender();
+    await sms.sendOtp(phone, code);
+  } catch (error) {
+    if (error instanceof SmsNotConfiguredError) throw error;
+    throw error;
+  }
+  return result;
 }
 
 export async function verifyOtp(
@@ -305,39 +586,40 @@ export async function verifyOtp(
   code: string
 ): Promise<OtpVerifyResult> {
   const phone = normalizePhone(phoneRaw);
-  return repository.verifyOtp(phone, code.trim());
+  const repo = await getRepository();
+  return repo.verifyOtp(phone, code.trim());
 }
 
 export async function getUser(userId: string): Promise<AuthUser> {
-  return repository.getUser(userId);
+  return (await getRepository()).getUser(userId);
 }
 
 export async function resolveSession(sessionToken: string): Promise<AuthUser> {
-  return repository.resolveSession(sessionToken);
+  return (await getRepository()).resolveSession(sessionToken);
 }
 
 export async function setAccountStatus(
   userId: string,
   status: AccountStatus
 ): Promise<AuthUser> {
-  return repository.setAccountStatus(userId, status);
+  return (await getRepository()).setAccountStatus(userId, status);
 }
 
 export async function getVehicleProfile(
   userId: string
 ): Promise<VehicleProfile | null> {
-  return repository.getVehicle(userId);
+  return (await getRepository()).getVehicle(userId);
 }
 
 export async function upsertVehicleProfile(
   userId: string,
   input: Omit<VehicleProfile, "userId" | "updatedAt">
 ): Promise<VehicleProfile> {
-  return repository.upsertVehicle(userId, input);
+  return (await getRepository()).upsertVehicle(userId, input);
 }
 
 export async function assertCanCreateCashRequest(userId: string): Promise<AuthUser> {
-  const user = await repository.getUser(userId);
+  const user = await (await getRepository()).getUser(userId);
   if (user.status === "BANNED_CASH") {
     throw new AccountBlockedError(user.status);
   }

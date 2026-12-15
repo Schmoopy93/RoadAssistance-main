@@ -12,6 +12,7 @@ import { registerQuoteRoutes } from "./modules/quotes/quotes.routes.js";
 import { registerRequestRoutes } from "./modules/requests/requests.routes.js";
 import { registerWalletRoutes } from "./modules/wallet/wallet.routes.js";
 import { registerTrackingGateway } from "./modules/tracking/tracking.gateway.js";
+import { pingStoreDatabase } from "./infrastructure/store.js";
 
 export const app = express();
 export const httpServer = createServer(app);
@@ -47,8 +48,16 @@ app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", service: "krecem-api" });
 });
 
-app.get("/api/health/ready", (_req, res) => {
-  res.json({ status: "ready", service: "krecem-api" });
+app.get("/api/health/ready", async (_req, res) => {
+  const dbOk = await pingStoreDatabase();
+  if (!dbOk && config.nodeEnv === "production") {
+    return res.status(503).json({ status: "not_ready", service: "krecem-api", database: false });
+  }
+  return res.json({
+    status: "ready",
+    service: "krecem-api",
+    database: dbOk,
+  });
 });
 
 registerAuthRoutes(router);

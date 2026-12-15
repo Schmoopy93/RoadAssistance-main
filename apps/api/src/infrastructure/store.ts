@@ -137,6 +137,7 @@ export interface IStore {
   updateReservation(requestId: string, data: Partial<StoredReservation>): Promise<StoredReservation>;
 
   createRating(data: Omit<StoredRating, "id">): Promise<StoredRating>;
+  countRatingsForUser(userId: string): Promise<number>;
 }
 
 // ─── In-memory implementation ────────────────────────────────────────────────
@@ -153,7 +154,7 @@ class InMemoryStore implements IStore {
       verificationStatus: "VERIFIED",
       workStatus: "ONLINE_AVAILABLE",
       acceptedCategories: defaultCategoriesForType("ROADSIDE_HELPER"),
-      ratingAverage: 4.8,
+      ratingAverage: 0,
       latitude: 44.8176,
       longitude: 20.4633,
       serviceRadiusKm: 15,
@@ -168,7 +169,7 @@ class InMemoryStore implements IStore {
       verificationStatus: "VERIFIED",
       workStatus: "ONLINE_AVAILABLE",
       acceptedCategories: defaultCategoriesForType("PROFESSIONAL"),
-      ratingAverage: 4.6,
+      ratingAverage: 0,
       latitude: 44.8125,
       longitude: 20.4759,
       serviceRadiusKm: 25,
@@ -183,7 +184,7 @@ class InMemoryStore implements IStore {
       verificationStatus: "PENDING",
       workStatus: "OFFLINE",
       acceptedCategories: defaultCategoriesForType("ROADSIDE_HELPER"),
-      ratingAverage: 4.9,
+      ratingAverage: 0,
       latitude: 45.2671,
       longitude: 19.8335,
       serviceRadiusKm: 20,
@@ -462,6 +463,10 @@ class InMemoryStore implements IStore {
     }
 
     return record;
+  }
+
+  async countRatingsForUser(userId: string): Promise<number> {
+    return [...this.ratings.values()].filter((entry) => entry.toUserId === userId).length;
   }
 }
 
@@ -899,6 +904,16 @@ class PrismaStore implements IStore {
   }
 
   async createRating(data: Omit<StoredRating, "id">): Promise<StoredRating> {
+    await this.prisma.user.upsert({
+      where: { id: data.fromUserId },
+      create: {
+        id: data.fromUserId,
+        role: "CUSTOMER",
+        status: "ACTIVE",
+      },
+      update: {},
+    });
+
     const existing = await this.prisma.rating.findUnique({
       where: {
         requestId_fromUserId: {
@@ -908,6 +923,7 @@ class PrismaStore implements IStore {
       },
     });
     if (existing) {
+      await this.recalculateProviderRating(existing.toUserId);
       return {
         id: existing.id,
         requestId: existing.requestId,
@@ -918,18 +934,16 @@ class PrismaStore implements IStore {
       };
     }
 
-    const r = await this.prisma.rating.create({ data });
-    const aggregate = await this.prisma.rating.aggregate({
-      where: { toUserId: data.toUserId },
-      _avg: { score: true },
+    const r = await this.prisma.rating.create({
+      data: {
+        requestId: data.requestId,
+        fromUserId: data.fromUserId,
+        toUserId: data.toUserId,
+        score: data.score,
+        comment: data.comment?.trim() ? data.comment : null,
+      },
     });
-    const average = aggregate._avg.score == null
-      ? data.score
-      : Math.round(Number(aggregate._avg.score) * 10) / 10;
-    await this.prisma.providerProfile.updateMany({
-      where: { userId: data.toUserId },
-      data: { ratingAverage: average },
-    });
+    await this.recalculateProviderRating(data.toUserId);
     return {
       id: r.id,
       requestId: r.requestId,
@@ -938,6 +952,24 @@ class PrismaStore implements IStore {
       score: r.score,
       comment: r.comment ?? undefined,
     };
+  }
+
+  private async recalculateProviderRating(toUserId: string): Promise<void> {
+    const aggregate = await this.prisma.rating.aggregate({
+      where: { toUserId },
+      _avg: { score: true },
+    });
+    const average = aggregate._avg.score == null
+      ? 0
+      : Math.round(Number(aggregate._avg.score) * 10) / 10;
+    await this.prisma.providerProfile.updateMany({
+      where: { userId: toUserId },
+      data: { ratingAverage: average },
+    });
+  }
+
+  async countRatingsForUser(userId: string): Promise<number> {
+    return this.prisma.rating.count({ where: { toUserId: userId } });
   }
 
   private mapRequest(r: {
@@ -994,9 +1026,7 @@ class PrismaStore implements IStore {
   }): StoredProvider {
     const workStatus = (p.workStatus as ProviderWorkStatus | undefined) ??
       (p.available ? "ONLINE_AVAILABLE" : "OFFLINE");
-    const acceptedCategories = p.skills?.length
-      ? p.skills
-      : defaultCategoriesForType(p.type);
+    const acceptedCategories = Array.isArray(p.skills) ? p.skills : [];
     return {
       id: p.id,
       userId: p.userId,
@@ -1079,8 +1109,12 @@ export async function getStore(): Promise<IStore> {
 
   const useDatabase =
     process.env.USE_DATABASE === "true" && Boolean(process.env.DATABASE_URL);
+  const isProduction = process.env.NODE_ENV === "production";
 
   if (!useDatabase) {
+    if (isProduction) {
+      throw new Error("USE_DATABASE=true and DATABASE_URL are required in production.");
+    }
     console.warn(
       "[store] Using in-memory store (set USE_DATABASE=true and DATABASE_URL for PostgreSQL)"
     );
@@ -1098,8 +1132,25 @@ export async function getStore(): Promise<IStore> {
     console.log("[store] Connected to PostgreSQL");
     return _store;
   } catch (err) {
+    if (isProduction) {
+      throw err;
+    }
     console.warn("[store] PostgreSQL unavailable, falling back to in-memory store:", (err as Error).message);
     _store = new InMemoryStore();
     return _store;
+  }
+}
+
+export async function pingStoreDatabase(): Promise<boolean> {
+  const useDatabase =
+    process.env.USE_DATABASE === "true" && Boolean(process.env.DATABASE_URL);
+  if (!useDatabase) {
+    return process.env.NODE_ENV !== "production";
+  }
+  try {
+    const store = await getStore();
+    return !(store instanceof InMemoryStore);
+  } catch {
+    return false;
   }
 }
