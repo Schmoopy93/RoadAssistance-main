@@ -1,7 +1,7 @@
 import type { Request, Response, Router } from "express";
 import { z } from "zod";
 import * as walletService from "../../domain/wallet.service.js";
-import { InsufficientCreditsError } from "../../domain/wallet.service.js";
+import { isInsufficientCreditsError } from "../../domain/wallet.service.js";
 import { ProviderSessionError } from "../../domain/provider-auth.service.js";
 import { isAdminRequest } from "../../http/admin-auth.js";
 import { requireProvider } from "../../http/session-auth.js";
@@ -87,7 +87,9 @@ export function registerWalletRoutes(router: Router): void {
       if (e instanceof ProviderSessionError) {
         return res.status(401).json({ error: e.message });
       }
-      if (e instanceof InsufficientCreditsError) return res.status(402).json({ error: (e as Error).message });
+      if (isInsufficientCreditsError(e)) {
+        return res.status(402).json({ error: (e as Error).message });
+      }
       throw e;
     }
   });

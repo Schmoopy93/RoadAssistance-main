@@ -416,7 +416,7 @@ function nameFieldError(raw: string): string | null {
 type Mode = "driver" | "helper";
 type DriverScreen = "home" | "quote" | "waiting" | "tracking" | "complete";
 type HelperDashboardTab = "overview" | "requests" | "services" | "profile";
-type PaymentMethod = "CASH" | "CARD";
+type PaymentMethod = "CASH";
 type PaymentReservationStatus = "none" | "authorized" | "captured" | "failed";
 
 type PersistedDriverRequest = {
@@ -499,16 +499,12 @@ function commissionEstimate(amountRsd: number) {
   return Math.max(200, Math.round(amountRsd * 0.15));
 }
 
-function paymentMethodLabel(method: PaymentMethod) {
-  return method === "CARD" ? "Kartica (rezervacija)" : "Gotovina na licu mesta";
+function paymentMethodLabel(_method: PaymentMethod) {
+  return "Gotovina na licu mesta";
 }
 
-function paymentStatusLabel(method: PaymentMethod, status: PaymentReservationStatus) {
-  if (method === "CASH") return "Plaćanje majstoru po završetku";
-  if (status === "authorized") return "Iznos rezervisan";
-  if (status === "captured") return "Naplata potvrđena";
-  if (status === "failed") return "Rezervacija nije uspela";
-  return "Čeka rezervaciju";
+function paymentStatusLabel(_method: PaymentMethod, _status: PaymentReservationStatus) {
+  return "Plaćanje majstoru po završetku";
 }
 
 function ledgerEntryLabel(entryType: string) {
@@ -569,9 +565,11 @@ interface OpenRequest {
   id: string;
   category: string;
   quoteAmount: number;
+  currency?: string;
   etaMinutes?: number;
   latitude: number;
   longitude: number;
+  createdAt?: string;
 }
 
 interface RequestSnapshot {
@@ -707,6 +705,66 @@ function formatDistanceKm(distanceKm: number) {
   return `${distanceKm.toFixed(1)} km`;
 }
 
+function formatRelativeShort(iso?: string, nowMs = Date.now()) {
+  if (!iso) return null;
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return null;
+  const diffSec = Math.max(0, Math.round((nowMs - then) / 1000));
+  if (diffSec < 60) return `pre ${diffSec} s`;
+  if (diffSec < 3600) return `pre ${Math.floor(diffSec / 60)} min`;
+  if (diffSec < 86400) return `pre ${Math.floor(diffSec / 3600)} h`;
+  return `pre ${Math.floor(diffSec / 86400)} d`;
+}
+
+function playNotifyBeep() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    gain.gain.value = 0.07;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.stop(ctx.currentTime + 0.24);
+    osc.onended = () => {
+      void ctx.close();
+    };
+  } catch {
+    // Ignore audio failures (autoplay policy, unsupported).
+  }
+}
+
+function showBrowserNewRequestNotification(title: string, body: string) {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  try {
+    const notification = new Notification(title, {
+      body,
+      tag: "krecem-new-request",
+    });
+    notification.onclick = () => {
+      window.focus();
+      notification.close();
+    };
+  } catch {
+    // Ignore notification failures.
+  }
+}
+
+async function ensureNotificationPermission() {
+  if (typeof Notification === "undefined") return;
+  if (Notification.permission !== "default") return;
+  try {
+    await Notification.requestPermission();
+  } catch {
+    // Ignore permission prompt failures.
+  }
+}
+
 function formatProviderRating(
   ratingAverage: number | null | undefined,
   ratingCount?: number | null
@@ -813,50 +871,68 @@ function timelinePhaseFromStatus(status?: string | null): "waiting" | "assigned"
   return "waiting";
 }
 
-function CatalogPickList({
+type CatalogPickOption = {
+  code: string;
+  label: string;
+  hint?: string | null;
+  groupCode?: string;
+  groupLabel?: string;
+};
+
+function CatalogSearchPicker({
   label,
   options,
   selected,
   onChange,
   disabled,
   emptyHint,
+  disabledHint = "Najpre izaberite delatnost…",
+  searchPlaceholder = "Pretraži…",
   className,
 }: {
   label: ReactNode;
-  options: Array<{ code: string; label: string; hint?: string | null }>;
+  options: CatalogPickOption[];
   selected: string[];
   onChange: (next: string[]) => void;
   disabled?: boolean;
   emptyHint?: string;
+  disabledHint?: string;
+  searchPlaceholder?: string;
   className?: string;
 }) {
-  const available = options.filter((item) => !selected.includes(item.code));
+  const [query, setQuery] = useState("");
   const labelByCode = new Map(options.map((item) => [item.code, item.label]));
+  const filtered = options.filter((item) =>
+    matchesCatalogQuery(query, item.label, item.hint, item.code, item.groupLabel, item.groupCode)
+  );
+  const grouped = new Map<string, { title: string; items: CatalogPickOption[] }>();
+  for (const item of filtered) {
+    const key = item.groupCode ?? "__all__";
+    const title = item.groupLabel ?? "";
+    const bucket = grouped.get(key) ?? { title, items: [] };
+    bucket.items.push(item);
+    grouped.set(key, bucket);
+  }
+  const groups = [...grouped.entries()];
+
+  function toggle(code: string) {
+    if (disabled) return;
+    if (selected.includes(code)) {
+      onChange(selected.filter((item) => item !== code));
+      return;
+    }
+    onChange([...selected, code]);
+  }
+
   return (
-    <label className={className ?? "field"}>
-      <span>{label}</span>
-      <select
-        value=""
-        disabled={disabled || available.length === 0}
-        onChange={(event) => {
-          const code = event.target.value;
-          if (!code || selected.includes(code)) return;
-          onChange([...selected, code]);
-        }}
-      >
-        <option value="">
-          {disabled
-            ? "Najpre izaberite delatnost…"
-            : available.length
-              ? "Izaberite…"
-              : "Sve dostupne opcije su već izabrane"}
-        </option>
-        {available.map((item) => (
-          <option key={item.code} value={item.code}>
-            {item.label}{item.hint ? ` — ${item.hint}` : ""}
-          </option>
-        ))}
-      </select>
+    <div className={className ?? "field"}>
+      <div className="catalog-picker__head">
+        <span>{label}</span>
+        <small className="catalog-picker__count">
+          {selected.length}/{options.length}
+        </small>
+      </div>
+
       {selected.length > 0 && (
         <div className="pick-chips">
           {selected.map((code) => (
@@ -864,6 +940,7 @@ function CatalogPickList({
               key={code}
               type="button"
               className="pick-chip"
+              disabled={disabled}
               onClick={() => onChange(selected.filter((item) => item !== code))}
             >
               <span>{labelByCode.get(code) ?? code}</span>
@@ -872,10 +949,60 @@ function CatalogPickList({
           ))}
         </div>
       )}
-      {emptyHint && selected.length === 0 && (
+
+      <div className={disabled ? "catalog-picker catalog-picker--disabled" : "catalog-picker"}>
+        <input
+          type="search"
+          className="catalog-picker__search"
+          value={query}
+          disabled={disabled}
+          placeholder={disabled ? disabledHint : searchPlaceholder}
+          onChange={(event) => setQuery(event.target.value)}
+          autoComplete="off"
+        />
+        <div className="catalog-picker__panel" role="listbox" aria-multiselectable="true">
+          {disabled ? (
+            <p className="catalog-picker__empty">{disabledHint}</p>
+          ) : filtered.length === 0 ? (
+            <p className="catalog-picker__empty">Nema rezultata za „{query.trim()}“.</p>
+          ) : (
+            groups.map(([groupKey, group]) => (
+              <div key={groupKey} className="catalog-picker__group">
+                {group.title ? (
+                  <div className="catalog-picker__group-title">
+                    <strong>{group.title}</strong>
+                    <span>{group.items.length}</span>
+                  </div>
+                ) : null}
+                {group.items.map((item) => {
+                  const active = selected.includes(item.code);
+                  return (
+                    <button
+                      key={item.code}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      className={active ? "catalog-picker__option catalog-picker__option--on" : "catalog-picker__option"}
+                      onClick={() => toggle(item.code)}
+                    >
+                      <span className="catalog-picker__check" aria-hidden="true">{active ? "✓" : ""}</span>
+                      <span className="catalog-picker__option-text">
+                        <strong>{item.label}</strong>
+                        {item.hint ? <em>{item.hint}</em> : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+
+      {emptyHint && selected.length === 0 && !disabled && (
         <small className="note">{emptyHint}</small>
       )}
-    </label>
+    </div>
   );
 }
 
@@ -926,6 +1053,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [dashboardTab, setDashboardTab] = useState<HelperDashboardTab>("overview");
   const [helperAuthMode, setHelperAuthMode] = useState<"login" | "register">("login");
   const [openRequests, setOpenRequests] = useState<OpenRequest[]>([]);
+  const [freshRequestIds, setFreshRequestIds] = useState<string[]>([]);
+  const [inboxClock, setInboxClock] = useState(() => Date.now());
   const [helperRequests, setHelperRequests] = useState<HelperRequest[]>([]);
   const [providerServices, setProviderServices] = useState<ProviderService[]>([]);
   const [providerCatalog, setProviderCatalog] = useState<ProviderCatalogItem[]>([]);
@@ -961,12 +1090,42 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const socketRef = useRef<Socket | null>(null);
   const requestIdRef = useRef<string | null>(null);
   const helperProfileRef = useRef<HelperProfile | null>(null);
+  const catalogJobsRef = useRef<CatalogJob[]>(catalogJobs);
+  const openRequestsRef = useRef<OpenRequest[]>(openRequests);
+  const notifyHelperRef = useRef<(message: string, requestId?: string) => void>(() => {});
   const sendRequestButtonRef = useRef<HTMLButtonElement | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     helperProfileRef.current = helperProfile;
   }, [helperProfile]);
+
+  useEffect(() => {
+    catalogJobsRef.current = catalogJobs;
+  }, [catalogJobs]);
+
+  useEffect(() => {
+    openRequestsRef.current = openRequests;
+  }, [openRequests]);
+
+  useEffect(() => {
+    notifyHelperRef.current = (message, requestId) => {
+      toast.info(message);
+      playNotifyBeep();
+      showBrowserNewRequestNotification("Novi zahtev — Krećem", message);
+      if (!requestId) return;
+      setFreshRequestIds((prev) => (prev.includes(requestId) ? prev : [...prev, requestId]));
+      window.setTimeout(() => {
+        setFreshRequestIds((prev) => prev.filter((id) => id !== requestId));
+      }, 4000);
+    };
+  }, [toast]);
+
+  useEffect(() => {
+    if (openRequests.length === 0) return;
+    const tick = window.setInterval(() => setInboxClock(Date.now()), 10000);
+    return () => window.clearInterval(tick);
+  }, [openRequests.length]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1078,7 +1237,17 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               : route === "dashboard" ? "/dashboard"
                 : `/${route}`;
     const url = `https://krecem.rs${path}`;
-    document.title = seo.title;
+    const applyTitle = () => {
+      const count = openRequestsRef.current.length;
+      const online = helperProfileRef.current?.workStatus === "ONLINE_AVAILABLE";
+      if (online && count > 0 && document.hidden) {
+        document.title = `(${count}) Novi zahtev | Krećem`;
+      } else {
+        document.title = seo.title;
+      }
+    };
+    applyTitle();
+    document.addEventListener("visibilitychange", applyTitle);
     const meta = document.querySelector('meta[name="description"]');
     if (meta) meta.setAttribute("content", seo.description);
     const ogTitle = document.querySelector('meta[property="og:title"]');
@@ -1096,7 +1265,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         ["dashboard", "requests", "services", "profile"].includes(route) ? "noindex, nofollow" : "index, follow"
       );
     }
-  }, [route]);
+    return () => document.removeEventListener("visibilitychange", applyTitle);
+  }, [route, openRequests.length, helperOnline]);
 
   useEffect(() => {
     if (route === "home" || route === "about" || route === "cookies") {
@@ -1129,8 +1299,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             },
           });
         }
-        if (persisted.paymentMethod) setPaymentMethod(persisted.paymentMethod);
-        if (persisted.paymentStatus) setPaymentStatus(persisted.paymentStatus);
+        setPaymentMethod("CASH");
+        setPaymentStatus("none");
         if (persisted.servicePrice) setCompletedAmount(persisted.servicePrice);
         return;
       }
@@ -1288,6 +1458,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         void refreshHelperProfile();
         void refreshHelperRequests();
         void refreshOpenRequests();
+        void refreshWallet(helperProfileRef.current.id);
       }
     });
 
@@ -1319,6 +1490,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         }
         void refreshHelperProfile();
         void refreshHelperRequests();
+        void refreshWallet(helperProfileRef.current.id);
       }
     });
 
@@ -1345,19 +1517,45 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       toast.error("Trenutno nema dostupnih majstora za ovaj kvar.");
     });
 
-    socket.on("request.created", () => {
-      if (helperProfileRef.current?.workStatus === "ONLINE_AVAILABLE") {
-        void refreshOpenRequests();
-      }
+    socket.on("request.created", (payload: {
+      requestId: string;
+      category: string;
+      quote?: { amount: number; currency: string; etaMinutes: number };
+    }) => {
+      if (helperProfileRef.current?.workStatus !== "ONLINE_AVAILABLE") return;
+      void (async () => {
+        await refreshOpenRequests();
+        const label = categoryLabel(catalogJobsRef.current, payload.category);
+        const amount = payload.quote?.amount != null
+          ? payload.quote.amount.toLocaleString("sr-RS")
+          : null;
+        notifyHelperRef.current(
+          amount ? `Novi zahtev: ${label} · ${amount} RSD` : `Novi zahtev: ${label}`,
+          payload.requestId
+        );
+      })();
     });
 
-    socket.on("request.offer", (payload: { providerId: string }) => {
+    socket.on("request.offer", (payload: {
+      providerId: string;
+      requestId: string;
+      service?: { id: string; name: string; priceRsd: number };
+    }) => {
       if (
-        helperProfileRef.current?.workStatus === "ONLINE_AVAILABLE"
-        && payload.providerId === helperProfileRef.current.id
+        helperProfileRef.current?.workStatus !== "ONLINE_AVAILABLE"
+        || payload.providerId !== helperProfileRef.current.id
       ) {
-        void refreshOpenRequests();
+        return;
       }
+      void refreshOpenRequests();
+      const serviceName = payload.service?.name?.trim() || "Zahtev";
+      const price = payload.service?.priceRsd != null
+        ? payload.service.priceRsd.toLocaleString("sr-RS")
+        : null;
+      notifyHelperRef.current(
+        price ? `Novi zahtev: ${serviceName} · ${price} RSD` : `Novi zahtev: ${serviceName}`,
+        payload.requestId
+      );
     });
 
     return () => {
@@ -1736,32 +1934,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           location,
           providerId: selectedProviderService.provider.id,
           serviceId: selectedProviderService.service.id,
-          paymentMethodId: paymentMethod,
+          paymentMethodId: "CASH",
         }),
       });
       if (!res.ok) throw new Error(await readError(res));
       const data = await res.json();
       const serviceLabel = selectedCategory?.label ?? selectedProviderService.service.name;
 
-      let nextPaymentStatus: PaymentReservationStatus = paymentMethod === "CASH" ? "none" : "failed";
-      if (paymentMethod === "CARD") {
-        const reserveRes = await fetch(`${API_URL}/api/v1/payments/reservations`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            requestId: data.id,
-            amount,
-            currency: "RSD",
-            paymentMethodId: "card-hold",
-          }),
-        });
-        nextPaymentStatus = reserveRes.ok ? "authorized" : "failed";
-        if (!reserveRes.ok) {
-          toast.error("Zahtev je poslat, ali rezervacija kartice nije uspela. Možete platiti gotovinom na licu mesta.");
-        }
-      }
-
-      setPaymentStatus(nextPaymentStatus);
+      setPaymentMethod("CASH");
+      setPaymentStatus("none");
       setRequestId(data.id);
       setBookedServiceName(serviceLabel);
       setCompletedAmount(amount);
@@ -1776,8 +1957,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         providerId: selectedProviderService.provider.id,
         serviceId: selectedProviderService.service.id,
         location,
-        paymentMethod,
-        paymentStatus: nextPaymentStatus,
+        paymentMethod: "CASH",
+        paymentStatus: "none",
       });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Greška pri slanju zahteva.");
@@ -1911,18 +2092,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         ratingError?: string | null;
       };
       setCompletedAmount(data.capturedAmount ?? selectedProviderService?.service.priceRsd ?? completedAmount);
-      const nextPayStatus: PaymentReservationStatus = paymentMethod === "CARD" && paymentStatus === "authorized"
-        ? "captured"
-        : paymentStatus;
-      setPaymentStatus(nextPayStatus);
+      setPaymentStatus("none");
       setScreen("complete");
       persistActiveRequest({
         requestId,
         screen: "complete",
-        paymentMethod,
-        paymentStatus: nextPayStatus,
+        paymentMethod: "CASH",
+        paymentStatus: "none",
         completionPin,
       });
+      if (helperProfileRef.current) void refreshWallet(helperProfileRef.current.id);
 
       if (data.ratingSaved) {
         setRatingPersisted(true);
@@ -2162,7 +2341,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         }),
       });
       if (!res.ok) throw new Error(await readError(res));
-      const data = await res.json();
+      const data = await res.json() as {
+        id: string;
+        welcomeBonusRsd?: number;
+        message?: string;
+        workStatus?: HelperProfile["workStatus"];
+      } & HelperProfile;
       persistHelper(data);
       setHelperScreen("dashboard");
       setHelperOnline(false);
@@ -2177,7 +2361,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       } catch {
         // Ignore storage failures.
       }
-      toast.success("Nalog je kreiran. Hajde da završimo podešavanje.");
+      toast.success(
+        (data.welcomeBonusRsd ?? 0) > 0
+          ? `Nalog je kreiran. Welcome bonus: ${data.welcomeBonusRsd!.toLocaleString("sr-RS")} RSD.`
+          : (data.message ?? "Nalog je kreiran. Hajde da završimo podešavanje.")
+      );
       navigate("/dashboard");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Registracija nije uspela.");
@@ -2431,6 +2619,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     setHelperOnline(next === "ONLINE_AVAILABLE");
     if (next === "ONLINE_AVAILABLE") {
       finishOnboarding();
+      void ensureNotificationPermission();
       void refreshOpenRequests();
     }
     toast.success(next === "ONLINE_AVAILABLE" ? "Sada ste dostupni za nove zahteve." : "Status: nedostupan.");
@@ -2446,11 +2635,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         credentials: "include",
         body: JSON.stringify({ providerId: helperProfile.id }),
       });
-      if (!res.ok) throw new Error(await readError(res));
+      if (!res.ok) {
+        const message = await readError(res);
+        if (res.status === 402) {
+          toast.error(message);
+          await refreshWallet(helperProfile.id);
+          setDashboardTab("profile");
+          navigate("/dashboard/profile");
+          return;
+        }
+        throw new Error(message);
+      }
       setOpenRequests((list) => list.filter((item) => item.id !== id));
       persistHelper({ ...helperProfile, workStatus: "EN_ROUTE" });
       setHelperOnline(false);
       await refreshHelperRequests();
+      await refreshWallet(helperProfile.id);
 
       const publish = (coords: { latitude: number; longitude: number; heading?: number | null }) => {
         socketRef.current?.emit("tracking.location", {
@@ -3085,24 +3285,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             )}
 
             <div className="payment-method">
-              <span className="form-kicker">Način plaćanja</span>
-              <div className="payment-method__options">
-                <button
-                  type="button"
-                  className={paymentMethod === "CASH" ? "payment-option payment-option--active" : "payment-option"}
-                  onClick={() => setPaymentMethod("CASH")}
-                >
-                  <strong>Gotovina</strong>
-                  <small>Na licu mesta po završetku</small>
-                </button>
-                <button
-                  type="button"
-                  className={paymentMethod === "CARD" ? "payment-option payment-option--active" : "payment-option"}
-                  onClick={() => setPaymentMethod("CARD")}
-                >
-                  <strong>Kartica</strong>
-                  <small>Rezervacija iznosa odmah</small>
-                </button>
+              <span className="form-kicker">Plaćanje</span>
+              <div className="payment-info">
+                <strong>Gotovina majstoru</strong>
+                <small>
+                  Vi plaćate prikazanu cenu na licu mesta. Provizija platforme skida se sa majstorskih kredita
+                  kad se usluga završi.
+                </small>
+                <p className="payment-info__warn">
+                  Dogovor van aplikacije nije dozvoljen. Kontakt i završetak idu isključivo kroz Krećem.
+                </p>
               </div>
             </div>
 
@@ -3455,8 +3647,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
             </div>
             <p>
-              Cena je fiksna pre slanja zahteva. Vozač bira gotovinu ili rezervaciju karticom;
-              majstor radi preko novčanika sa provizijom platforme.
+              Cena je fiksna pre slanja zahteva. Klijent plaća majstoru gotovinom na licu mesta;
+              platforma skida proviziju sa majstorskih kredita kad se usluga završi.
             </p>
             <ul className="about-pay-grid">
               <li>
@@ -3464,12 +3656,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <span>Plaćanje majstoru na licu mesta posle PIN potvrde, po prikazanoj ceni.</span>
               </li>
               <li>
-                <strong>Kartica</strong>
-                <span>Rezervacija iznosa pri zahtevu; naplata tek posle završetka. Otkaz = poništavanje.</span>
+                <strong>Krediti majstora</strong>
+                <span>Pri prihvatanju se rezerviše provizija (~15%, min. 200 RSD); po završetku se skida.</span>
               </li>
               <li>
-                <strong>Novčanik</strong>
-                <span>Provizija ~15% (min. 200 RSD) pri prihvatanju; kredite dopunite u profilu.</span>
+                <strong>Bez zaobilaženja</strong>
+                <span>Dogovor van aplikacije nije dozvoljen — posle match-a otkaz ne vraća rezervisanu proviziju.</span>
               </li>
             </ul>
           </section>
@@ -3780,7 +3972,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 </article>
                 <article>
                   <span>Plaćanje</span>
-                  <strong>{paymentMethod === "CARD" ? "Kartica" : "Gotovina"}</strong>
+                  <strong>Gotovina</strong>
                 </article>
                 <article>
                   <span>Ažurirano</span>
@@ -3935,10 +4127,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 onChange={(e) => setProfileRadius(Number(e.target.value) || 15)}
               />
             </label>
-            <CatalogPickList
+            <CatalogSearchPicker
               label={<>Delatnosti <em>(obavezno)</em></>}
               options={catalogVerticals}
               selected={profileVerticalCodes}
+              searchPlaceholder="Pretraži delatnosti…"
               emptyHint="Izaberite bar jednu delatnost."
               onChange={(next) => {
                 setProfileVerticalCodes(next);
@@ -3949,11 +4142,18 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 );
               }}
             />
-            <CatalogPickList
+            <CatalogSearchPicker
               label={<>Poslovi koje nudite <em>(obavezno)</em></>}
-              options={profileJobOptions}
+              options={profileJobOptions.map((job) => ({
+                code: job.code,
+                label: job.label,
+                hint: job.hint,
+                groupCode: job.verticalCode,
+                groupLabel: catalogVerticals.find((item) => item.code === job.verticalCode)?.label ?? job.verticalCode,
+              }))}
               selected={profileCategories}
               disabled={profileVerticalCodes.length === 0}
+              searchPlaceholder="Pretraži poslove…"
               emptyHint="Izaberite bar jedan posao."
               onChange={setProfileCategories}
             />
@@ -3995,6 +4195,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   >
                     <span>{number}</span>
                     <em>{label}</em>
+                    {tab === "overview" && openRequests.length > 0 && (
+                      <b className="dashboard-nav__badge" aria-label={`${openRequests.length} novih zahteva`}>
+                        {openRequests.length > 9 ? "9+" : openRequests.length}
+                      </b>
+                    )}
                   </button>
                 ))}
               </nav>
@@ -4025,6 +4230,20 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <button className="dashboard-logout dashboard-logout--mobile" onClick={logoutHelper}>Odjava</button>
                 </div>
               </header>
+
+              {helperOnline && openRequests.length > 0 && dashboardTab !== "overview" && (
+                <div className="inbox-alert-banner" role="status">
+                  <div>
+                    <strong>
+                      Imate {openRequests.length} {openRequests.length === 1 ? "novi zahtev" : "novih zahteva"}
+                    </strong>
+                    <small>Otvorite pregled da prihvatite ili odbijete.</small>
+                  </div>
+                  <button className="btn btn--primary btn--sm" onClick={() => navigate("/dashboard")}>
+                    Otvori inbox
+                  </button>
+                </div>
+              )}
 
               {dashboardTab === "overview" && (
                 <>
@@ -4140,28 +4359,54 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       </div>
                     )}
                     <div className="request-stack">
-                      {openRequests.slice(0, 6).map((item) => (
-                        <article className="request-card" key={item.id}>
-                          <div className="request-card__main">
-                            <span className="request-row__icon">{categoryLabel(catalogJobs, item.category).slice(0, 1)}</span>
-                            <div>
-                              <strong>{categoryLabel(catalogJobs, item.category)}</strong>
-                              <small>
-                                {item.etaMinutes != null ? `${item.etaMinutes} min ETA · ` : ""}
-                                {item.latitude.toFixed(3)}, {item.longitude.toFixed(3)}
-                              </small>
+                      {openRequests.slice(0, 6).map((item) => {
+                        const distanceKm = haversineKm(
+                          location.latitude,
+                          location.longitude,
+                          item.latitude,
+                          item.longitude
+                        );
+                        const relative = formatRelativeShort(item.createdAt, inboxClock);
+                        const isFresh = freshRequestIds.includes(item.id);
+                        return (
+                          <article
+                            className={isFresh ? "request-card request-card--new" : "request-card"}
+                            key={item.id}
+                          >
+                            <div className="request-card__main">
+                              <span className="request-row__icon">{categoryLabel(catalogJobs, item.category).slice(0, 1)}</span>
+                              <div>
+                                <strong>{categoryLabel(catalogJobs, item.category)}</strong>
+                                <small>
+                                  {formatDistanceKm(distanceKm)}
+                                  {relative ? ` · ${relative}` : ""}
+                                  {item.etaMinutes != null ? ` · ETA ${item.etaMinutes} min` : ""}
+                                </small>
+                              </div>
+                              <div className="request-row__price">
+                                <strong>{item.quoteAmount.toLocaleString("sr-RS")}</strong>
+                                <small>{item.currency || "RSD"}</small>
+                              </div>
                             </div>
-                            <div className="request-row__price">
-                              <strong>{item.quoteAmount.toLocaleString("sr-RS")}</strong>
-                              <small>RSD</small>
+                            <div className="request-card__actions">
+                              <button
+                                className="btn btn--primary"
+                                disabled={helperBusyId === item.id}
+                                onClick={() => void acceptAsHelper(item.id)}
+                              >
+                                Prihvati posao
+                              </button>
+                              <button
+                                className="btn btn--ghost btn--sm"
+                                disabled={helperBusyId === item.id}
+                                onClick={() => void declineAsHelper(item.id)}
+                              >
+                                Odbij
+                              </button>
                             </div>
-                          </div>
-                          <div className="request-card__actions">
-                            <button className="btn btn--primary btn--sm" disabled={helperBusyId === item.id} onClick={() => void acceptAsHelper(item.id)}>Prihvati</button>
-                            <button className="btn btn--ghost btn--sm" disabled={helperBusyId === item.id} onClick={() => void declineAsHelper(item.id)}>Odbij</button>
-                          </div>
-                        </article>
-                      ))}
+                          </article>
+                        );
+                      })}
                     </div>
                   </section>
                 </>
@@ -4173,6 +4418,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     <div><span className="form-kicker">Istorija</span><h3>Moji zahtevi</h3></div>
                     <button className="icon-button" onClick={() => void refreshHelperRequests()} aria-label="Osveži moje zahteve">↻</button>
                   </div>
+                  <p className="note">
+                    Posle prihvatanja, otkaz (vaš ili klijentov) ne vraća rezervisanu proviziju — sprečava dogovor van aplikacije.
+                  </p>
                   {helperRequests.length === 0 && (
                     <div className="empty-state empty-state--premium">
                       <strong>Još nema zahteva</strong>
@@ -4446,7 +4694,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                           Ukloni sliku
                         </button>
                       )}
-                      <p className="profile-photo__hint">Vozači vide ovu sliku dok čekaju i prate dolazak.</p>
+                      <p className="profile-photo__hint">Korisnici vide ovu sliku dok čekaju i prate vaš dolazak.</p>
                     </div>
 
                     <div className="profile-hero__copy">
@@ -4518,11 +4766,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                             onChange={(e) => setProfileRadius(Number(e.target.value) || 15)}
                           />
                         </label>
-                        <CatalogPickList
+                        <CatalogSearchPicker
                           className="field field--wide"
                           label={<>Delatnosti <em>(obavezno)</em></>}
                           options={catalogVerticals}
                           selected={profileVerticalCodes}
+                          searchPlaceholder="Pretraži delatnosti…"
                           emptyHint="Izaberite bar jednu delatnost."
                           onChange={(next) => {
                             setProfileVerticalCodes(next);
@@ -4533,12 +4782,19 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                             );
                           }}
                         />
-                        <CatalogPickList
+                        <CatalogSearchPicker
                           className="field field--wide"
                           label={<>Poslovi <em>(obavezno)</em></>}
-                          options={profileJobOptions}
+                          options={profileJobOptions.map((job) => ({
+                            code: job.code,
+                            label: job.label,
+                            hint: job.hint,
+                            groupCode: job.verticalCode,
+                            groupLabel: catalogVerticals.find((item) => item.code === job.verticalCode)?.label ?? job.verticalCode,
+                          }))}
                           selected={profileCategories}
                           disabled={profileVerticalCodes.length === 0}
+                          searchPlaceholder="Pretraži poslove…"
                           emptyHint="Izaberite bar jedan posao."
                           onChange={setProfileCategories}
                         />
@@ -4577,7 +4833,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         </div>
                       </div>
                       <p className="wallet-card__note">
-                        Provizija ~15% cene (min. 200 RSD). Primer:{" "}
+                        Pri prihvatanju se rezerviše provizija (~15%, min. 200 RSD); po završetku se skida.
+                        Otkaz posle prihvatanja ne vraća rezervaciju. Primer:{" "}
                         {(() => {
                           const sample =
                             providerServices.find((item) => item.active)?.priceRsd
@@ -4586,6 +4843,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                           return `${sample.toLocaleString("sr-RS")} RSD → ${commissionEstimate(sample).toLocaleString("sr-RS")} RSD`;
                         })()}
                         .
+                      </p>
+                      <p className="wallet-card__warn">
+                        Dogovor van aplikacije nije dozvoljen. Kontakt i plaćanje idu kroz Krećem.
                       </p>
                       <div className="wallet-card__actions">
                         <button

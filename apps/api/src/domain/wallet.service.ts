@@ -48,7 +48,7 @@ export interface WalletRepository {
 
 const COMMISSION_RATE = 0.15;
 const MIN_COMMISSION_RSD = 200;
-const WELCOME_BONUS_RSD = 1000;
+export const WELCOME_BONUS_RSD = 1000;
 const PENALTY_RSD = 500;
 
 export function commissionFor(quoteAmountRsd: number): number {
@@ -188,12 +188,12 @@ class PrismaWalletRepository implements WalletRepository {
         Array<{
           id: string;
           providerId: string;
-          availableCredits: { toNumber(): number };
-          reservedCredits: { toNumber(): number };
+          availableCredits: unknown;
+          reservedCredits: unknown;
         }>
       >`
         SELECT "id", "providerId", "availableCredits", "reservedCredits"
-        FROM "provider_wallets"
+        FROM krecem."provider_wallets"
         WHERE "providerId" = ${providerId}::uuid
         FOR UPDATE
       `;
@@ -218,8 +218,8 @@ class PrismaWalletRepository implements WalletRepository {
 
       const current = {
         providerId,
-        availableCredits: row.availableCredits.toNumber(),
-        reservedCredits: row.reservedCredits.toNumber(),
+        availableCredits: Number(row.availableCredits),
+        reservedCredits: Number(row.reservedCredits),
       };
       const next = mutation(current);
 
@@ -286,16 +286,15 @@ let repository: WalletRepository | undefined;
 
 async function getRepository(): Promise<WalletRepository> {
   if (repository) return repository;
-  if (!process.env.DATABASE_URL) {
+  const useDatabase =
+    process.env.USE_DATABASE === "true" && Boolean(process.env.DATABASE_URL);
+  if (!useDatabase) {
     repository = new InMemoryWalletRepository();
     return repository;
   }
 
   try {
-    const { PrismaPg } = await import("@prisma/adapter-pg");
-    const { PrismaClient } = await import("../generated/prisma/client.js");
-    const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
-    const prisma = new PrismaClient({ adapter });
+    const { prisma } = await import("../infrastructure/database/client.js");
     await prisma.$connect();
     repository = new PrismaWalletRepository(prisma);
   } catch (error) {
@@ -460,12 +459,28 @@ function assertPositive(amount: number, operation: string): void {
 }
 
 export class InsufficientCreditsError extends Error {
+  readonly providerId: string;
+  readonly required: number;
+  readonly available: number;
+
   constructor(providerId: string, required: number, available: number) {
     super(
-      `Provider ${providerId} has insufficient credits: required ${required} RSD, available ${available} RSD`
+      `Nemate dovoljno kredita za ovu akciju. Potrebno ${required.toLocaleString("sr-RS")} RSD, dostupno ${available.toLocaleString("sr-RS")} RSD. Dopunite novčanik.`
     );
     this.name = "InsufficientCreditsError";
+    this.providerId = providerId;
+    this.required = required;
+    this.available = available;
   }
+}
+
+export function isInsufficientCreditsError(error: unknown): error is InsufficientCreditsError {
+  return (
+    error instanceof InsufficientCreditsError
+    || (typeof error === "object"
+      && error !== null
+      && (error as { name?: string }).name === "InsufficientCreditsError")
+  );
 }
 
 export class InvalidWalletStateError extends Error {

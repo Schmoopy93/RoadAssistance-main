@@ -448,7 +448,13 @@ export function registerProviderRoutes(router: Router): void {
       serviceRadiusKm: parsed.data.serviceRadiusKm,
     });
 
-    await wallet.grantWelcomeBonus(created.id).catch(() => undefined);
+    let welcomeBonusGranted = false;
+    try {
+      await wallet.grantWelcomeBonus(created.id);
+      welcomeBonusGranted = true;
+    } catch (error) {
+      console.warn("[providers] Welcome bonus failed:", (error as Error).message);
+    }
 
     const session = await createProviderSession(created);
     setProviderSessionCookie(res, session.token, session.expiresAt);
@@ -456,10 +462,15 @@ export function registerProviderRoutes(router: Router): void {
       ...(await toFleetJson(created)),
       expiresAt: session.expiresAt.toISOString(),
       phone,
+      welcomeBonusRsd: welcomeBonusGranted ? wallet.WELCOME_BONUS_RSD : 0,
       message: autoVerify
         ? acceptedCategories.length
-          ? "Nalog je kreiran. Objavi cene za izabrane poslove da biste primali zahteve."
-          : "Nalog je kreiran. Dopunite profil sa bar jednom veštinom da primate zahteve."
+          ? welcomeBonusGranted
+            ? `Nalog je kreiran. Dobili ste ${wallet.WELCOME_BONUS_RSD.toLocaleString("sr-RS")} RSD welcome bonus. Objavi cene za izabrane poslove da biste primali zahteve.`
+            : "Nalog je kreiran. Objavi cene za izabrane poslove da biste primali zahteve."
+          : welcomeBonusGranted
+            ? `Nalog je kreiran. Dobili ste ${wallet.WELCOME_BONUS_RSD.toLocaleString("sr-RS")} RSD welcome bonus. Dopunite profil sa bar jednom veštinom da primate zahteve.`
+            : "Nalog je kreiran. Dopunite profil sa bar jednom veštinom da primate zahteve."
         : "Nalog je kreiran i čeka verifikaciju administratora.",
     });
   });

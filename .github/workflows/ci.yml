@@ -15,12 +15,12 @@ jobs:
           cache: npm
       - run: npm ci --legacy-peer-deps
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/road_assistance?schema=public
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/road_assistance?schema=krecem
       - run: npm run db:generate
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/road_assistance?schema=public
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/road_assistance?schema=krecem
       - run: npm run db:validate
         env:
-          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/road_assistance?schema=public
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/road_assistance?schema=krecem
       - run: npm test
       - run: npm run build

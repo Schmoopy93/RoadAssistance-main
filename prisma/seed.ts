@@ -6,13 +6,11 @@ import {
   getSeedVerticals,
   syncCatalogToPrisma,
 } from "../apps/api/src/domain/catalog.service.js";
+import { resolveDatabaseUrl } from "../apps/api/src/infrastructure/database/client.js";
 
-const connectionString = process.env.DATABASE_URL;
-if (!connectionString) {
-  throw new Error("DATABASE_URL is required to seed the database.");
-}
-
-const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: resolveDatabaseUrl() }),
+});
 
 const providers = [
   {

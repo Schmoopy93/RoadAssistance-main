@@ -389,14 +389,32 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         throw error;
       }
 
+      await wallet.grantWelcomeBonus(provider.id).catch((error) => {
+        console.warn(
+          "[requests] Welcome bonus skipped:",
+          (error as Error).message
+        );
+      });
       try {
-        await wallet.grantWelcomeBonus(provider.id);
         await wallet.reserve(provider.id, record.id, record.quoteAmount);
       } catch (e) {
-        if (e instanceof wallet.InsufficientCreditsError) {
-          return res.status(402).json({ error: e.message });
+        if (wallet.isInsufficientCreditsError(e)) {
+          const required = "required" in e ? Number(e.required) : wallet.commissionFor(record.quoteAmount);
+          const available = "available" in e ? Number(e.available) : 0;
+          return res.status(402).json({
+            error: e instanceof Error
+              ? e.message
+              : `Nemate dovoljno kredita. Potrebno ${required.toLocaleString("sr-RS")} RSD.`,
+            code: "INSUFFICIENT_CREDITS",
+            required,
+            available,
+          });
         }
-        throw e;
+        console.error("[requests] Wallet reserve failed:", (e as Error).message);
+        return res.status(402).json({
+          error: "Novčanik nije spreman za rezervaciju. Proverite kredite ili pokušajte ponovo.",
+          code: "WALLET_RESERVE_FAILED",
+        });
       }
 
       const pin = generateCompletionPin(record.id);
@@ -861,6 +879,9 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         if (provider) {
           if (tx.refundProviderCredits) {
             await wallet.refund(provider.id, record.id, record.quoteAmount);
+          }
+          if (tx.captureProviderCredits) {
+            await wallet.capture(provider.id, record.id, record.quoteAmount);
           }
           if (tx.applyProviderPenalty) {
             await wallet.penalty(provider.id, record.id);

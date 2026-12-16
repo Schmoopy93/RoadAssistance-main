@@ -1123,13 +1123,10 @@ export async function getStore(): Promise<IStore> {
   }
 
   try {
-    const { PrismaPg } = await import("@prisma/adapter-pg");
-    const { PrismaClient } = await import("../generated/prisma/client.js");
-    const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL });
-    const prisma = new PrismaClient({ adapter });
+    const { prisma } = await import("./database/client.js");
     await prisma.$connect();
     _store = new PrismaStore(prisma);
-    console.log("[store] Connected to PostgreSQL");
+    console.log("[store] Connected to PostgreSQL (schema krecem)");
     return _store;
   } catch (err) {
     if (isProduction) {

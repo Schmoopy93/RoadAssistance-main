@@ -193,6 +193,18 @@ test("assistance request lifecycle accepts only valid transitions", () => {
     transition("ASSIGNED", "CANCELLED_BY_PROVIDER").applyProviderPenalty,
     true
   );
+  assert.deepEqual(transition("ASSIGNED", "CANCELLED_BY_CUSTOMER"), {
+    newStatus: "CANCELLED",
+    applyProviderPenalty: false,
+    refundProviderCredits: false,
+    captureProviderCredits: true,
+  });
+  assert.deepEqual(transition("EN_ROUTE", "CANCELLED_BY_CUSTOMER"), {
+    newStatus: "CANCELLED",
+    applyProviderPenalty: false,
+    refundProviderCredits: false,
+    captureProviderCredits: true,
+  });
   assert.throws(
     () => transition("COMPLETED", "PROVIDER_EN_ROUTE"),
     InvalidTransitionError

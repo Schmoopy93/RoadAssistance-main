@@ -27,7 +27,7 @@ services:
       NODE_ENV: production
       PORT: "4000"
       USE_DATABASE: "true"
-      DATABASE_URL: postgresql://postgres:postgres@db:5432/road_assistance?schema=public
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/road_assistance?schema=krecem
       CORS_ORIGINS: http://localhost:4000
       SMS_PROVIDER: console
       PROVIDER_AUTO_VERIFY: "true"

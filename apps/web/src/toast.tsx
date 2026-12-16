@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 
-type ToastKind = "ok" | "error";
+type ToastKind = "ok" | "error" | "info";
 
 interface ToastItem {
   id: number;
@@ -18,6 +18,7 @@ interface ToastItem {
 interface ToastApi {
   success: (message: string) => void;
   error: (message: string) => void;
+  info: (message: string) => void;
 }
 
 const ToastContext = createContext<ToastApi | null>(null);
@@ -50,6 +51,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const api = useMemo<ToastApi>(() => ({
     success: (message) => push("ok", message),
     error: (message) => push("error", message),
+    info: (message) => push("info", message),
   }), [push]);
 
   return (

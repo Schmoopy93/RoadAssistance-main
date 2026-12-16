@@ -46,7 +46,7 @@ async function ensureCredits(provider: StoredProvider, requestId: string, quoteA
   try {
     await wallet.reserve(provider.id, requestId, quoteAmount);
   } catch (error) {
-    if (!(error instanceof wallet.InsufficientCreditsError)) throw error;
+    if (!wallet.isInsufficientCreditsError(error)) throw error;
     await wallet.topup(
       provider.id,
       Math.max(5_000, quoteAmount),

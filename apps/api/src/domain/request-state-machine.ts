@@ -98,8 +98,8 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
     CANCELLED_BY_CUSTOMER: {
       newStatus: "CANCELLED",
       applyProviderPenalty: false,
-      refundProviderCredits: true,
-      captureProviderCredits: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
     },
     CANCELLED_BY_PROVIDER: {
       newStatus: "CANCELLED",
@@ -136,8 +136,8 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
     CANCELLED_BY_CUSTOMER: {
       newStatus: "CANCELLED",
       applyProviderPenalty: false,
-      refundProviderCredits: true,
-      captureProviderCredits: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
     },
     CANCELLED_BY_PROVIDER: {
       newStatus: "CANCELLED",

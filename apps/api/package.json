@@ -6,7 +6,7 @@
   "scripts": {
     "predev": "npm run build -w @krecem/shared",
     "dev": "tsx watch --env-file=../../.env src/index.ts",
-    "prebuild": "cross-env DATABASE_URL=postgresql://postgres:postgres@localhost:5432/road_assistance?schema=public prisma generate --schema=../../prisma/schema.prisma --config=../../prisma.config.ts",
+    "prebuild": "cross-env DATABASE_URL=postgresql://postgres:postgres@localhost:5432/road_assistance?schema=krecem prisma generate --schema=../../prisma/schema.prisma --config=../../prisma.config.ts",
     "build": "tsc",
     "prestart": "npm run build -w @krecem/shared",
     "pretest": "npm run build -w @krecem/shared",
