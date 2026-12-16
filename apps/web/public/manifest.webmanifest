@@ -1,0 +1,27 @@
+{
+  "name": "Krećem — Majstori i lokalne usluge",
+  "short_name": "Krećem",
+  "description": "Nađite majstora u okolini: putna pomoć, kućni majstori i usluge oko kuće. Cena unapred, praćenje uživo.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0a0f1e",
+  "theme_color": "#0a0f1e",
+  "lang": "sr-RS",
+  "dir": "ltr",
+  "categories": ["lifestyle", "business", "utilities"],
+  "icons": [
+    {
+      "src": "/logo.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

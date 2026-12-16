@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
+Allow: /about
+Allow: /login
+Allow: /cookies
 Disallow: /dashboard
 Disallow: /dashboard/
 

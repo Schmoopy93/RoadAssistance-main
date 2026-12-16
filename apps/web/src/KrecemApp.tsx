@@ -74,22 +74,35 @@ async function reverseGeocodeLabel(latitude: number, longitude: number): Promise
   return `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
 }
 
-const ROUTE_SEO: Record<string, { title: string; description: string }> = {
+const SITE_URL = "https://krecem.rs";
+const SITE_NAME = "Krećem";
+const DEFAULT_OG_IMAGE = `${SITE_URL}/logo.webp`;
+const PRIVATE_SEO_ROUTES = new Set(["dashboard", "requests", "services", "profile"]);
+
+const ROUTE_SEO: Record<string, {
+  title: string;
+  description: string;
+  keywords?: string;
+  ogType?: string;
+}> = {
   home: {
-    title: "Krećem — Pomoć na putu u Srbiji",
-    description: "Izaberite kvar, vidite kvalifikovane majstore u okolini i pošaljite zahtev. Cena je poznata unapred, praćenje uživo.",
+    title: "Krećem — Majstori i lokalne usluge u Srbiji",
+    description: "Nađite majstora u okolini: putna pomoć, vodoinstalater, električar, klima, čišćenje, selidbe i druge usluge. Cena unapred, praćenje uživo, ocene klijenata.",
+    keywords: "majstor, lokalne usluge, putna pomoć, vodoinstalater, električar, klima, bravar, čišćenje, selidbe, Srbija, Krećem",
   },
   about: {
-    title: "O nama — Krećem",
-    description: "Saznajte šta radi Krećem, kako teče zahtev za vozače i majstore, i kako se vrši plaćanje.",
+    title: "O nama — Krećem marketplace lokalnih usluga",
+    description: "Krećem povezuje klijente sa majstorima za intervencije, kućne radove i usluge oko kuće. Cena unapred, praćenje dolaska i pošten obračun.",
+    keywords: "o nama, marketplace majstora, lokalne usluge Srbija, Krećem",
   },
   cookies: {
-    title: "Kolačići — Krećem",
-    description: "Politika kolačića: koje podatke čuvamo, zašto i koliko dugo na sajtu Krećem.",
+    title: "Kolačići i privatnost — Krećem",
+    description: "Politika kolačića na Krećem: koje podatke čuvamo, zašto i koliko dugo, uključujući sesiju majstora i saglasnost.",
   },
   login: {
     title: "Prijava za majstore — Krećem",
-    description: "Prijavite se ili registrujte kao majstor / putna pomoć i primajte zahteve u svojoj zoni.",
+    description: "Registrujte se ili prijavite kao majstor / pružalac usluga i primajte zahteve u svojoj zoni — od putne pomoći do kućnih radova.",
+    keywords: "prijava majstora, registracija majstora, posao za majstore, Krećem",
   },
   dashboard: {
     title: "Dashboard — Krećem",
@@ -108,6 +121,116 @@ const ROUTE_SEO: Record<string, { title: string; description: string }> = {
     description: "Profil majstora, veštine, područje rada i novčanik na Krećem.",
   },
 };
+
+function upsertMeta(selector: string, attr: "name" | "property", key: string, content: string) {
+  let el = document.querySelector(selector) as HTMLMetaElement | null;
+  if (!el) {
+    el = document.createElement("meta");
+    el.setAttribute(attr, key);
+    document.head.appendChild(el);
+  }
+  el.setAttribute("content", content);
+}
+
+function buildRouteJsonLd(route: string, title: string, description: string, url: string) {
+  const graph: Array<Record<string, unknown>> = [
+    {
+      "@type": "Organization",
+      "@id": `${SITE_URL}/#organization`,
+      name: SITE_NAME,
+      url: SITE_URL,
+      logo: {
+        "@type": "ImageObject",
+        url: DEFAULT_OG_IMAGE,
+      },
+      description: "Platforma koja povezuje klijente sa majstorima i lokalnim uslugama u Srbiji.",
+      areaServed: { "@type": "Country", name: "Serbia" },
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      url: SITE_URL,
+      name: SITE_NAME,
+      description: "Majstori i lokalne usluge u Srbiji — cena unapred, praćenje uživo.",
+      inLanguage: "sr-RS",
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+  ];
+
+  if (route === "home") {
+    graph.push({
+      "@type": "WebApplication",
+      "@id": `${SITE_URL}/#app`,
+      name: SITE_NAME,
+      url: SITE_URL,
+      applicationCategory: "LifestyleApplication",
+      operatingSystem: "Web",
+      browserRequirements: "Requires JavaScript",
+      inLanguage: "sr-RS",
+      isAccessibleForFree: true,
+      description,
+      offers: {
+        "@type": "Offer",
+        price: "0",
+        priceCurrency: "RSD",
+        availability: "https://schema.org/InStock",
+      },
+      publisher: { "@id": `${SITE_URL}/#organization` },
+      image: DEFAULT_OG_IMAGE,
+      about: [
+        "Putna pomoć",
+        "Auto servis",
+        "Vodoinstalater",
+        "Električar",
+        "Klima i grejanje",
+        "Bravar",
+        "Čišćenje",
+        "Majstorski radovi",
+        "Selidbe",
+        "Bašta i dvorište",
+      ],
+    });
+  } else if (!PRIVATE_SEO_ROUTES.has(route)) {
+    graph.push({
+      "@type": "WebPage",
+      "@id": `${url}#webpage`,
+      url,
+      name: title,
+      description,
+      isPartOf: { "@id": `${SITE_URL}/#website` },
+      inLanguage: "sr-RS",
+      about: { "@id": `${SITE_URL}/#organization` },
+    });
+    if (route === "about" || route === "cookies" || route === "login") {
+      const crumbName =
+        route === "about" ? "O nama"
+          : route === "cookies" ? "Kolačići"
+            : "Prijava za majstore";
+      graph.push({
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "Početna",
+            item: SITE_URL,
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: crumbName,
+            item: url,
+          },
+        ],
+      });
+    }
+  }
+
+  return {
+    "@context": "https://schema.org",
+    "@graph": graph,
+  };
+}
 
 type CatalogJob = {
   value: string;
@@ -1229,19 +1352,23 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
 
   useEffect(() => {
-    const modalOpen = route === "home" && screen === "home" && Boolean(selectedProviderService);
-    if (!modalOpen) return;
+    const confirmOpen = route === "home" && screen === "home" && Boolean(selectedProviderService);
+    const providersOpen = route === "home" && screen === "home" && Boolean(category) && !selectedProviderService;
+    if (!confirmOpen && !providersOpen) return;
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !loading) {
+      if (event.key !== "Escape" || loading) return;
+      if (confirmOpen) {
         setSelectedProviderService(null);
+        return;
       }
+      setCategory("");
     };
     window.addEventListener("keydown", onKeyDown);
     const focusTimer = window.setTimeout(() => {
-      sendRequestButtonRef.current?.focus();
+      if (confirmOpen) sendRequestButtonRef.current?.focus();
     }, 0);
 
     return () => {
@@ -1249,7 +1376,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       window.removeEventListener("keydown", onKeyDown);
       window.clearTimeout(focusTimer);
     };
-  }, [route, screen, selectedProviderService, loading]);
+  }, [route, screen, selectedProviderService, category, loading]);
 
   useEffect(() => {
     const seo = ROUTE_SEO[route] ?? ROUTE_SEO.home;
@@ -1260,35 +1387,63 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             : route === "profile" ? "/dashboard/profile"
               : route === "dashboard" ? "/dashboard"
                 : `/${route}`;
-    const url = `https://krecem.rs${path}`;
+    const url = `${SITE_URL}${path}`;
+    const isPrivate = PRIVATE_SEO_ROUTES.has(route);
+
     const applyTitle = () => {
       const count = openRequestsRef.current.length;
       const online = helperProfileRef.current?.workStatus === "ONLINE_AVAILABLE";
       if (online && count > 0 && document.hidden) {
-        document.title = `(${count}) Novi zahtev | Krećem`;
+        document.title = `(${count}) Novi zahtev | ${SITE_NAME}`;
       } else {
         document.title = seo.title;
       }
     };
     applyTitle();
     document.addEventListener("visibilitychange", applyTitle);
-    const meta = document.querySelector('meta[name="description"]');
-    if (meta) meta.setAttribute("content", seo.description);
-    const ogTitle = document.querySelector('meta[property="og:title"]');
-    if (ogTitle) ogTitle.setAttribute("content", seo.title);
-    const ogDesc = document.querySelector('meta[property="og:description"]');
-    if (ogDesc) ogDesc.setAttribute("content", seo.description);
-    const ogUrl = document.querySelector('meta[property="og:url"]');
-    if (ogUrl) ogUrl.setAttribute("content", url);
-    const canonical = document.querySelector('link[rel="canonical"]');
-    if (canonical) canonical.setAttribute("href", url);
-    const robots = document.querySelector('meta[name="robots"]');
-    if (robots) {
-      robots.setAttribute(
-        "content",
-        ["dashboard", "requests", "services", "profile"].includes(route) ? "noindex, nofollow" : "index, follow"
-      );
+
+    upsertMeta('meta[name="description"]', "name", "description", seo.description);
+    if (seo.keywords) {
+      upsertMeta('meta[name="keywords"]', "name", "keywords", seo.keywords);
     }
+    upsertMeta(
+      'meta[name="robots"]',
+      "name",
+      "robots",
+      isPrivate
+        ? "noindex, nofollow"
+        : "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+    );
+    upsertMeta('meta[property="og:type"]', "property", "og:type", seo.ogType ?? "website");
+    upsertMeta('meta[property="og:title"]', "property", "og:title", seo.title);
+    upsertMeta('meta[property="og:description"]', "property", "og:description", seo.description);
+    upsertMeta('meta[property="og:url"]', "property", "og:url", url);
+    upsertMeta('meta[property="og:site_name"]', "property", "og:site_name", SITE_NAME);
+    upsertMeta('meta[property="og:image"]', "property", "og:image", DEFAULT_OG_IMAGE);
+    upsertMeta('meta[property="og:image:alt"]', "property", "og:image:alt", `${SITE_NAME} logo`);
+    upsertMeta('meta[name="twitter:card"]', "name", "twitter:card", "summary_large_image");
+    upsertMeta('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
+    upsertMeta('meta[name="twitter:description"]', "name", "twitter:description", seo.description);
+    upsertMeta('meta[name="twitter:image"]', "name", "twitter:image", DEFAULT_OG_IMAGE);
+
+    let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonical) {
+      canonical = document.createElement("link");
+      canonical.rel = "canonical";
+      document.head.appendChild(canonical);
+    }
+    canonical.href = url;
+
+    const jsonLd = buildRouteJsonLd(route, seo.title, seo.description, url);
+    let script = document.getElementById("krecem-jsonld") as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement("script");
+      script.type = "application/ld+json";
+      script.id = "krecem-jsonld";
+      document.head.appendChild(script);
+    }
+    script.textContent = JSON.stringify(jsonLd);
+
     return () => document.removeEventListener("visibilitychange", applyTitle);
   }, [route, openRequests.length, helperOnline]);
 
@@ -2962,11 +3117,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <div className="hero-grid">
             <div className="hero-copy anim-enter anim-enter--delay-1">
               <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
-              <span className="eyebrow"><span>●</span> Pomoć kad treba</span>
-              <h1>Mirna glava.<br /><em>Brza pomoć.</em></h1>
+              <span className="eyebrow"><span>●</span> Lokalne usluge u Srbiji</span>
+              <h1>Mirna glava.<br /><em>Majstor stiže.</em></h1>
               <p className="hero-lead">
-                Izaberite delatnost i posao, vidite kvalifikovane majstore u okolini i pošaljite zahtev.
-                Cena je poznata unapred.
+                Od putne pomoći do vodoinstalatera, električara i radova oko kuće — izaberite uslugu,
+                vidite majstore u okolini i pošaljite zahtev. Cena je poznata unapred.
               </p>
               <div className="hero-proof">
                 <div><strong>1</strong><span>delatnost</span></div>
@@ -3179,95 +3334,26 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               )}
 
               {selected && (
-                <div className="provider-picker anim-enter">
-                  <div className="provider-picker__head">
-                    <p className="provider-picker__title">
-                      Dostupni majstori za {selected.label}
-                    </p>
-                    {qualifiedProviders.length > 1 && (
-                      <div className="provider-sort" role="group" aria-label="Sortiranje majstora">
-                        {([
-                          ["distance", "Najbliži"],
-                          ["price", "Najjeftiniji"],
-                          ["rating", "Najbolje ocenjeni"],
-                        ] as const).map(([value, label]) => (
-                          <button
-                            key={value}
-                            type="button"
-                            className={providerSort === value ? "provider-sort__btn provider-sort__btn--active" : "provider-sort__btn"}
-                            onClick={() => setProviderSort(value)}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                <div className="selected-job-summary anim-enter">
+                  <div>
+                    <span className="form-kicker">Izabrani posao</span>
+                    <strong>{selected.label}</strong>
+                    <small>
+                      {qualifiedProviders.length === 0
+                        ? "Nema dostupnih majstora"
+                        : `${qualifiedProviders.length} ${qualifiedProviders.length === 1 ? "dostupan majstor" : "dostupnih majstora"}`}
+                    </small>
                   </div>
-                  {qualifiedProviders.length === 0 ? (
-                    <div className="empty-state empty-state--actions">
-                      <p>Trenutno nema dostupnih majstora za ovaj posao.</p>
-                      <div className="empty-state__actions">
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          onClick={() => {
-                            setCategory("");
-                            setSelectedProviderService(null);
-                          }}
-                        >
-                          Drugi posao
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn--ghost btn--sm"
-                          onClick={() => {
-                            setHomeVerticalCode("");
-                            setHomeSearch("");
-                            setCategory("");
-                            setSelectedProviderService(null);
-                          }}
-                        >
-                          Druga delatnost
-                        </button>
-                        {locationSource !== "gps" && (
-                          <button
-                            type="button"
-                            className="btn btn--primary btn--sm"
-                            onClick={() => void requestPreciseLocation()}
-                            disabled={locationBusy}
-                          >
-                            {locationBusy ? "Tražim…" : "Uključi GPS"}
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    qualifiedProviders.map(({ provider, service, distanceKm, etaMinutes }) => (
-                      <button
-                        key={provider.id}
-                        className="provider-choice"
-                        onClick={() => setSelectedProviderService({ provider, service })}
-                      >
-                        <ProfileAvatar
-                          name={provider.name}
-                          avatarUrl={provider.avatarUrl}
-                          className="provider-choice__avatar"
-                        />
-                        <span>
-                          <strong>{provider.name}</strong>
-                          <small>
-                            {providerRoleLabel(provider.type, provider.tier)}
-                            {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
-                            {distanceKm != null ? ` · ${formatDistanceKm(distanceKm)}` : ""}
-                            {etaMinutes != null ? ` · ~${etaMinutes} min` : ""}
-                            {" · "}
-                            {formatProviderRating(provider.ratingAverage, provider.ratingCount)}
-                          </small>
-                        </span>
-                        <b>{service.priceRsd.toLocaleString("sr-RS")} RSD</b>
-                      </button>
-                    ))
-                  )}
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    onClick={() => {
+                      setCategory("");
+                      setSelectedProviderService(null);
+                    }}
+                  >
+                    Promeni
+                  </button>
                 </div>
               )}
               <p className="secure-note">Majstor mora da prihvati zahtev pre nego što krene ka vama.</p>
@@ -3283,6 +3369,130 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             <span>Na licu mesta</span>
           </div>
         </section>
+      )}
+
+      {route === "home" && screen === "home" && selected && !selectedProviderService && (
+        <div
+          className="request-modal-backdrop"
+          role="presentation"
+          onClick={() => setCategory("")}
+        >
+          <div
+            className="request-modal request-modal--providers anim-pop"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="providers-modal-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="providers-sheet__grab" aria-hidden="true" />
+            <div className="request-modal__head providers-sheet__head">
+              <div>
+                <span className="form-kicker">{homeVertical?.label || "Usluga"}</span>
+                <h2 id="providers-modal-title">Dostupni majstori</h2>
+                <p>
+                  {selected.label}
+                  {qualifiedProviders.length > 0 ? ` · ${qualifiedProviders.length} dostupno` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Zatvori listu majstora"
+                onClick={() => setCategory("")}
+              >
+                ×
+              </button>
+            </div>
+
+            {qualifiedProviders.length > 1 && (
+              <div className="provider-sort provider-sort--sheet" role="group" aria-label="Sortiranje majstora">
+                {([
+                  ["distance", "Najbliži"],
+                  ["price", "Najjeftiniji"],
+                  ["rating", "Najbolje ocenjeni"],
+                ] as const).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className={providerSort === value ? "provider-sort__btn provider-sort__btn--active" : "provider-sort__btn"}
+                    onClick={() => setProviderSort(value)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="providers-sheet__list">
+              {qualifiedProviders.length === 0 ? (
+                <div className="empty-state empty-state--actions">
+                  <p>Trenutno nema dostupnih majstora za ovaj posao.</p>
+                  <div className="empty-state__actions">
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => {
+                        setCategory("");
+                        setSelectedProviderService(null);
+                      }}
+                    >
+                      Drugi posao
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost btn--sm"
+                      onClick={() => {
+                        setHomeVerticalCode("");
+                        setHomeSearch("");
+                        setCategory("");
+                        setSelectedProviderService(null);
+                      }}
+                    >
+                      Druga delatnost
+                    </button>
+                    {locationSource !== "gps" && (
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--sm"
+                        onClick={() => void requestPreciseLocation()}
+                        disabled={locationBusy}
+                      >
+                        {locationBusy ? "Tražim…" : "Uključi GPS"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                qualifiedProviders.map(({ provider, service, distanceKm, etaMinutes }) => (
+                  <button
+                    key={provider.id}
+                    type="button"
+                    className="provider-choice provider-choice--sheet"
+                    onClick={() => setSelectedProviderService({ provider, service })}
+                  >
+                    <ProfileAvatar
+                      name={provider.name}
+                      avatarUrl={provider.avatarUrl}
+                      className="provider-choice__avatar"
+                    />
+                    <span className="provider-choice__copy">
+                      <strong>{provider.name}</strong>
+                      <small>
+                        {providerRoleLabel(provider.type, provider.tier)}
+                        {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
+                        {distanceKm != null ? ` · ${formatDistanceKm(distanceKm)}` : ""}
+                        {etaMinutes != null ? ` · ~${etaMinutes} min` : ""}
+                        {" · "}
+                        {formatProviderRating(provider.ratingAverage, provider.ratingCount)}
+                      </small>
+                    </span>
+                    <b>{service.priceRsd.toLocaleString("sr-RS")} RSD</b>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
       )}
 
       {route === "home" && selectedProviderService && screen === "home" && (
@@ -3408,7 +3618,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <div className="hero-grid hero-grid--helper">
             <div className="hero-copy anim-enter anim-enter--delay-1">
               <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
-              <span className="eyebrow"><span>●</span> Za majstore i putnu pomoć</span>
+              <span className="eyebrow"><span>●</span> Za majstore i pružaoce usluga</span>
               <h1>Vaš zanat.<br /><em>Vaša zona.</em></h1>
               <p className="hero-lead">
                 Otvorite nalog, objavite usluge i prihvatajte zahteve u svom radijusu — kada vama odgovara.
@@ -3574,12 +3784,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <div className="hero-orb hero-orb--two" />
 
           <header className="about-hero">
-            <img className="about-logo" src="/logo.webp" alt="Krećem" width={152} height={148} />
+            <img className="about-logo" src="/logo.webp" alt="Krećem — majstori i lokalne usluge" width={152} height={148} />
             <span className="eyebrow"><span>●</span> O projektu</span>
-            <h1>Pomoć koja kreće</h1>
+            <h1>Majstori kad treba</h1>
             <p className="hero-lead">
-              Digitalna platforma za pomoć na putu: povezuje vozače u kvaru sa majstorima,
-              sa cenom unapred, praćenjem dolaska uživo i jasnim završetkom posla.
+              Krećem je marketplace lokalnih usluga u Srbiji: povezuje klijente sa majstorima
+              za intervencije, kućne radove i usluge oko kuće — sa cenom unapred, praćenjem
+              dolaska uživo i jasnim završetkom posla.
             </p>
           </header>
 
@@ -3590,13 +3801,14 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </span>
               <div>
                 <span className="form-kicker">Šta je Krećem</span>
-                <h2>Marketplace putne pomoći</h2>
+                <h2>Marketplace lokalnih usluga</h2>
               </div>
             </div>
             <p>
-              Vozač prijavi kvar i vidi samo majstore kvalifikovane za taj problem.
-              Majstor vodi profil, cenovnik i dostupnost, prima zahteve u radijusu i završava
-              posao kroz dashboard — od zahteva do ocene, u jednom toku.
+              Klijent bira delatnost i posao — od putne pomoći i auto servisa, preko vodoinstalatera,
+              električara, klime i bravara, do čišćenja, selidbi i radova u dvorištu — i vidi samo
+              majstore kvalifikovane za taj zahtev. Majstor vodi profil, cenovnik i dostupnost,
+              prima poslove u radijusu i završava ih kroz dashboard — od zahteva do ocene.
             </p>
           </section>
 
@@ -3607,12 +3819,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8"/><path d="M5 19.5c1.2-3.2 3.6-4.8 7-4.8s5.8 1.6 7 4.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>
                 </span>
                 <div>
-                  <span className="form-kicker">Tok za vozača</span>
-                  <h2>Od kvara do pomoći</h2>
+                  <span className="form-kicker">Tok za klijenta</span>
+                  <h2>Od potrebe do majstora</h2>
                 </div>
               </div>
               <ol className="about-steps">
-                <li><span className="about-steps__n">1</span><div><strong>Izaberite kvar</strong><span>jedna od ponuđenih kategorija</span></div></li>
+                <li><span className="about-steps__n">1</span><div><strong>Izaberite uslugu</strong><span>delatnost i konkretan posao</span></div></li>
                 <li><span className="about-steps__n">2</span><div><strong>Izaberite majstora</strong><span>cena i ocena unapred</span></div></li>
                 <li><span className="about-steps__n">3</span><div><strong>Pošaljite zahtev</strong><span>čekate potvrdu majstora</span></div></li>
                 <li><span className="about-steps__n">4</span><div><strong>Pratite dolazak</strong><span>mapa, ETA, status</span></div></li>
@@ -3646,15 +3858,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <svg viewBox="0 0 24 24" fill="none"><path d="M4 16.5h16l-1.4-4.2a2 2 0 0 0-1.9-1.3H7.3a2 2 0 0 0-1.9 1.3L4 16.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/><circle cx="7.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8"/><circle cx="16.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8"/><path d="M7 11V8.8A2.8 2.8 0 0 1 9.8 6h4.4A2.8 2.8 0 0 1 17 8.8V11" stroke="currentColor" strokeWidth="1.8"/></svg>
               </span>
               <div>
-                <span className="form-kicker">Za vozače</span>
-                <h2>Šta dobijate na putu</h2>
+                <span className="form-kicker">Za klijente</span>
+                <h2>Šta dobijate</h2>
               </div>
             </div>
             <ul className="about-feature-grid">
               <li>
                 <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.8"/><path d="m16 16 4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg></span>
-                <strong>Izbor kvara i majstora</strong>
-                <span>Kvalifikovani majstori, cena, ocena i područje — pre slanja zahteva.</span>
+                <strong>Širok katalog usluga</strong>
+                <span>Intervencije, majstori za kuću i radovi u dvorištu — kvalifikovani po poslu.</span>
               </li>
               <li>
                 <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 21s6.5-5.2 6.5-10.2A6.5 6.5 0 0 0 12 4.3a6.5 6.5 0 0 0-6.5 6.5C5.5 15.8 12 21 12 21Z" stroke="currentColor" strokeWidth="1.8"/><circle cx="12" cy="10.8" r="2.2" stroke="currentColor" strokeWidth="1.8"/></svg></span>
@@ -3688,7 +3900,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               <li>
                 <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.8"/><path d="M5 19.5c1.2-3.2 3.6-4.8 7-4.8s5.8 1.6 7 4.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg></span>
                 <strong>Profil i veštine</strong>
-                <span>Bio, područje, radijus i veštine — vozači vide ko ste.</span>
+                <span>Bio, područje, radijus i delatnosti — klijenti vide ko ste.</span>
               </li>
               <li>
                 <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M7 8h10M7 12h10M7 16h6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/><rect x="4" y="4" width="16" height="16" rx="3" stroke="currentColor" strokeWidth="1.8"/></svg></span>
@@ -3713,7 +3925,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               <li>
                 <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M12 21s6.5-5.2 6.5-10.2A6.5 6.5 0 0 0 12 4.3a6.5 6.5 0 0 0-6.5 6.5C5.5 15.8 12 21 12 21Z" stroke="currentColor" strokeWidth="1.8"/><circle cx="12" cy="10.8" r="2.2" stroke="currentColor" strokeWidth="1.8"/></svg></span>
                 <strong>Lokacija na terenu</strong>
-                <span>Delite GPS dok ste na poslu — vozač prati dolazak.</span>
+                <span>Delite GPS dok ste na poslu — klijent prati dolazak.</span>
               </li>
             </ul>
           </section>
@@ -3755,16 +3967,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </span>
               <div>
                 <span className="form-kicker">Cilj</span>
-                <h2>Manje stresa na putu. Pošteniji rad za majstore.</h2>
+                <h2>Manje stresa. Pošteniji rad za majstore.</h2>
               </div>
             </div>
             <p>
-              Pomoć treba da stigne brže i predvidljivije: vozač zna cenu i vidi ko dolazi;
+              Usluga treba da stigne brže i predvidljivije: klijent zna cenu i vidi ko dolazi;
               majstor bira usluge, zonu i vreme rada — bez nejasnih posrednika.
             </p>
             <ul className="about-goal-points">
               <li>Transparentne cene pre zahteva</li>
-              <li>Kvalifikovani majstori po kvaru</li>
+              <li>Kvalifikovani majstori po usluzi</li>
               <li>Praćenje u realnom vremenu</li>
               <li>Kontrola rada i zarade</li>
             </ul>
