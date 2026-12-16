@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+**/dist
+.git
+.env
+.env.*
+!.env.example
+*.pptx
+.cursor
+.claude
+.agents
+.windsurf
+agent-transcripts
+**/*.test.ts
+apps/api/test
+.github

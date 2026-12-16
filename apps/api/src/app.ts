@@ -1,7 +1,10 @@
 import cors, { type CorsOptions } from "cors";
 import express from "express";
 import helmet from "helmet";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Server } from "socket.io";
 import { config } from "./config/env.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
@@ -17,6 +20,21 @@ import { pingStoreDatabase } from "./infrastructure/store.js";
 export const app = express();
 export const httpServer = createServer(app);
 const router = express.Router();
+const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+const webDistCandidates = [
+  path.resolve(process.cwd(), "apps/web/dist"),
+  path.resolve(process.cwd(), "../web/dist"),
+  path.resolve(moduleDir, "../../web/dist"),
+  path.resolve(moduleDir, "../../../apps/web/dist"),
+];
+const webDistPath =
+  webDistCandidates.find((candidate) => existsSync(path.join(candidate, "index.html")))
+  ?? webDistCandidates[0];
+const webIndexPath = path.join(webDistPath, "index.html");
+
+if (config.nodeEnv === "production") {
+  app.set("trust proxy", 1);
+}
 
 function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin || config.corsOrigins.includes(origin)) return true;
@@ -39,6 +57,7 @@ const corsOptions: CorsOptions = {
 };
 
 app.use(helmet({
+  contentSecurityPolicy: false,
   strictTransportSecurity: config.nodeEnv === "production" ? undefined : false
 }));
 app.use(cors(corsOptions));
@@ -68,5 +87,14 @@ registerPaymentRoutes(router);
 registerProviderRoutes(router);
 registerWalletRoutes(router);
 app.use(router);
+
+if (existsSync(webIndexPath)) {
+  app.use(express.static(webDistPath, { index: false }));
+  app.use((req, res, next) => {
+    if (req.method !== "GET" && req.method !== "HEAD") return next();
+    if (req.path.startsWith("/api") || req.path.startsWith("/socket.io")) return next();
+    return res.sendFile(webIndexPath);
+  });
+}
 
 registerTrackingGateway(io);

@@ -4,7 +4,9 @@ import { io, type Socket } from "socket.io-client";
 import MapView from "./MapView";
 import { useToast } from "./toast";
 
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
+const API_URL =
+  import.meta.env.VITE_API_URL
+  || (import.meta.env.PROD ? "" : "http://localhost:4000");
 const ACTIVE_REQUEST_KEY = "pnp.activeRequest";
 const COOKIE_CONSENT_KEY = "pnp.cookieConsent";
 
@@ -625,11 +627,23 @@ function ProfileAvatar({
   avatarUrl?: string | null;
   className: string;
 }) {
-  const initial = (name.trim().slice(0, 1) || "?").toUpperCase();
   if (avatarUrl) {
     return <img className={`${className} ${className}--photo`} src={avatarUrl} alt={name} />;
   }
-  return <span className={className}>{initial}</span>;
+  return (
+    <span className={`${className} ${className}--placeholder`} aria-hidden="true" title={name}>
+      <svg viewBox="0 0 24 24" className="avatar-placeholder-icon" focusable="false">
+        <circle cx="12" cy="8" r="3.5" fill="currentColor" />
+        <path
+          d="M5.5 19.2c.6-3.2 3.2-5.2 6.5-5.2s5.9 2 6.5 5.2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    </span>
+  );
 }
 
 function categoryLabel(jobs: CatalogJob[], value: string) {
@@ -1211,7 +1225,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }
 
   useEffect(() => {
-    const socket = io(API_URL, { transports: ["websocket", "polling"] });
+    const socket = API_URL
+      ? io(API_URL, { transports: ["websocket", "polling"] })
+      : io({ transports: ["websocket", "polling"] });
     socketRef.current = socket;
 
     socket.on("request.accepted", (payload: {

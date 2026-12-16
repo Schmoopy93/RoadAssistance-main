@@ -5,6 +5,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+  schemas  = ["krecem"]
 }
 
 enum UserRole {
@@ -12,23 +13,31 @@ enum UserRole {
   PROVIDER
   OPERATOR
   ADMIN
+
+  @@schema("krecem")
 }
 
 enum UserStatus {
   ACTIVE
   FLAGGED
   BANNED_CASH
+
+  @@schema("krecem")
 }
 
 enum ProviderType {
   ROADSIDE_HELPER
   PROFESSIONAL
+
+  @@schema("krecem")
 }
 
 enum VerificationStatus {
   PENDING
   VERIFIED
   REJECTED
+
+  @@schema("krecem")
 }
 
 enum ProviderWorkStatus {
@@ -36,6 +45,8 @@ enum ProviderWorkStatus {
   ONLINE_AVAILABLE
   EN_ROUTE
   ON_SITE
+
+  @@schema("krecem")
 }
 
 enum RequestStatus {
@@ -46,6 +57,8 @@ enum RequestStatus {
   ON_SITE
   COMPLETED
   CANCELLED
+
+  @@schema("krecem")
 }
 
 enum OfferStatus {
@@ -53,6 +66,8 @@ enum OfferStatus {
   ACCEPTED
   DECLINED
   EXPIRED
+
+  @@schema("krecem")
 }
 
 enum ReservationStatus {
@@ -62,12 +77,16 @@ enum ReservationStatus {
   CANCELLED
   REFUNDED
   FAILED
+
+  @@schema("krecem")
 }
 
 enum AuthIdentityStatus {
   PENDING
   VERIFIED
   DISABLED
+
+  @@schema("krecem")
 }
 
 enum DocumentReviewStatus {
@@ -75,6 +94,8 @@ enum DocumentReviewStatus {
   APPROVED
   REJECTED
   EXPIRED
+
+  @@schema("krecem")
 }
 
 enum LedgerEntryType {
@@ -84,18 +105,24 @@ enum LedgerEntryType {
   CAPTURE
   REFUND
   PENALTY
+
+  @@schema("krecem")
 }
 
 enum SubscriptionPlanCode {
   FREE_CREDITS
   PRO_MONTHLY
   ZONE_PARTNER
+
+  @@schema("krecem")
 }
 
 enum CatalogItemStatus {
   ACTIVE
   INACTIVE
   PENDING
+
+  @@schema("krecem")
 }
 
 model User {
@@ -116,6 +143,8 @@ model User {
   auditEvents      AuditEvent[]      @relation("AuditActor")
 
   @@map("users")
+
+  @@schema("krecem")
 }
 
 model OtpChallenge {
@@ -129,6 +158,8 @@ model OtpChallenge {
 
   @@index([phone, createdAt])
   @@map("otp_challenges")
+
+  @@schema("krecem")
 }
 
 model CustomerSession {
@@ -141,6 +172,8 @@ model CustomerSession {
 
   @@index([userId, expiresAt])
   @@map("customer_sessions")
+
+  @@schema("krecem")
 }
 
 model VehicleProfile {
@@ -155,6 +188,8 @@ model VehicleProfile {
   user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("vehicle_profiles")
+
+  @@schema("krecem")
 }
 
 model AuthIdentity {
@@ -171,6 +206,8 @@ model AuthIdentity {
   @@unique([issuer, subject])
   @@index([userId])
   @@map("auth_identities")
+
+  @@schema("krecem")
 }
 
 model ProviderProfile {
@@ -209,6 +246,8 @@ model ProviderProfile {
   @@index([verificationStatus, available])
   @@index([verificationStatus, workStatus])
   @@map("provider_profiles")
+
+  @@schema("krecem")
 }
 
 model ServiceVertical {
@@ -225,6 +264,8 @@ model ServiceVertical {
 
   @@index([status, sortOrder])
   @@map("service_verticals")
+
+  @@schema("krecem")
 }
 
 model ServiceJobType {
@@ -244,6 +285,8 @@ model ServiceJobType {
 
   @@index([verticalId, status, sortOrder])
   @@map("service_job_types")
+
+  @@schema("krecem")
 }
 
 model ProviderVertical {
@@ -257,6 +300,8 @@ model ProviderVertical {
   @@unique([providerId, verticalId])
   @@index([verticalId])
   @@map("provider_verticals")
+
+  @@schema("krecem")
 }
 
 model ProviderSkill {
@@ -270,6 +315,8 @@ model ProviderSkill {
   @@unique([providerId, jobTypeId])
   @@index([jobTypeId])
   @@map("provider_skills")
+
+  @@schema("krecem")
 }
 
 model ProviderSession {
@@ -282,6 +329,8 @@ model ProviderSession {
 
   @@index([providerId, expiresAt])
   @@map("provider_sessions")
+
+  @@schema("krecem")
 }
 
 model ProviderService {
@@ -300,6 +349,8 @@ model ProviderService {
   @@index([providerId, active])
   @@index([jobTypeId, active])
   @@map("provider_services")
+
+  @@schema("krecem")
 }
 
 model ProviderWallet {
@@ -312,6 +363,8 @@ model ProviderWallet {
   ledger           WalletLedger[]
 
   @@map("provider_wallets")
+
+  @@schema("krecem")
 }
 
 model WalletLedger {
@@ -331,6 +384,8 @@ model WalletLedger {
   @@index([walletId, createdAt])
   @@index([requestId, entryType])
   @@map("wallet_ledger")
+
+  @@schema("krecem")
 }
 
 model ProviderSubscription {
@@ -346,6 +401,8 @@ model ProviderSubscription {
 
   @@index([plan, activeTo])
   @@map("provider_subscriptions")
+
+  @@schema("krecem")
 }
 
 model RoadsideRequest {
@@ -379,6 +436,8 @@ model RoadsideRequest {
   @@index([providerId, status])
   @@index([status, createdAt])
   @@map("roadside_requests")
+
+  @@schema("krecem")
 }
 
 model Quote {
@@ -392,6 +451,8 @@ model Quote {
   request    RoadsideRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
 
   @@map("quotes")
+
+  @@schema("krecem")
 }
 
 model ProviderOffer {
@@ -408,6 +469,8 @@ model ProviderOffer {
   @@unique([requestId, providerId])
   @@index([providerId, status, expiresAt])
   @@map("provider_offers")
+
+  @@schema("krecem")
 }
 
 model Assignment {
@@ -421,6 +484,8 @@ model Assignment {
 
   @@index([providerId, acceptedAt])
   @@map("assignments")
+
+  @@schema("krecem")
 }
 
 model LocationUpdate {
@@ -438,6 +503,8 @@ model LocationUpdate {
   @@index([requestId, recordedAt])
   @@index([providerId, recordedAt])
   @@map("location_updates")
+
+  @@schema("krecem")
 }
 
 model PaymentReservation {
@@ -459,6 +526,8 @@ model PaymentReservation {
 
   @@index([status, createdAt])
   @@map("payment_reservations")
+
+  @@schema("krecem")
 }
 
 model PaymentEvent {
@@ -476,6 +545,8 @@ model PaymentEvent {
   @@unique([provider, providerEventId])
   @@index([reservationId, createdAt])
   @@map("payment_events")
+
+  @@schema("krecem")
 }
 
 model Rating {
@@ -493,6 +564,8 @@ model Rating {
   @@unique([requestId, fromUserId])
   @@index([toUserId, createdAt])
   @@map("ratings")
+
+  @@schema("krecem")
 }
 
 model ProviderDocument {
@@ -508,6 +581,8 @@ model ProviderDocument {
 
   @@index([providerId, reviewStatus])
   @@map("provider_documents")
+
+  @@schema("krecem")
 }
 
 model AuditEvent {
@@ -523,4 +598,6 @@ model AuditEvent {
   @@index([actorId, createdAt])
   @@index([subjectType, subjectId, createdAt])
   @@map("audit_events")
+
+  @@schema("krecem")
 }

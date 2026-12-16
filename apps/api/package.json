@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "npm run build -w @krecem/shared",
     "dev": "tsx watch --env-file=../../.env src/index.ts",
     "prebuild": "cross-env DATABASE_URL=postgresql://postgres:postgres@localhost:5432/road_assistance?schema=public prisma generate --schema=../../prisma/schema.prisma --config=../../prisma.config.ts",
     "build": "tsc",
+    "prestart": "npm run build -w @krecem/shared",
+    "pretest": "npm run build -w @krecem/shared",
     "test": "cross-env NODE_ENV=test tsx --test test/**/*.test.ts",
     "start": "node dist/index.js"
   },

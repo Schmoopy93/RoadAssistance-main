@@ -1,0 +1,36 @@
+# Krećem on Fly.io — app name can be changed with `fly apps create` / `fly launch`.
+app = "krecem"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[build.args]
+  VITE_API_URL = ""
+
+[env]
+  NODE_ENV = "production"
+  PORT = "4000"
+  USE_DATABASE = "true"
+  SMS_PROVIDER = "console"
+  PROVIDER_AUTO_VERIFY = "true"
+
+[http_service]
+  internal_port = 4000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "45s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  memory = "512mb"
+  cpu_kind = "shared"
+  cpus = 1
