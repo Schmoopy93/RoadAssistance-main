@@ -1038,6 +1038,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [customerOtpCode, setCustomerOtpCode] = useState("");
   const [customerOtpStep, setCustomerOtpStep] = useState<"phone" | "code">("phone");
   const [customerOtpBusy, setCustomerOtpBusy] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingSendAfterAuth, setPendingSendAfterAuth] = useState(false);
   const [rating, setRating] = useState(0);
   const [ratingPersisted, setRatingPersisted] = useState(false);
@@ -1099,6 +1100,29 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   useEffect(() => {
     helperProfileRef.current = helperProfile;
   }, [helperProfile]);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [route]);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileNavOpen(false);
+    };
+    const onResize = () => {
+      if (window.innerWidth > 640) setMobileNavOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    window.addEventListener("resize", onResize);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("resize", onResize);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileNavOpen]);
 
   useEffect(() => {
     catalogJobsRef.current = catalogJobs;
@@ -2837,10 +2861,18 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       ? Math.round(haversineKm(tracking.latitude, tracking.longitude, location.latitude, location.longitude) * 10) / 10
       : undefined);
 
+  function closeMobileNav() {
+    setMobileNavOpen(false);
+  }
+
+  const homeNavLabel = requestId && route === "home" && screen !== "home" ? "Moj zahtev" : "Početna";
+  const masterNavActive = route === "login" || (loggedInAsMaster && route !== "about" && route !== "cookies");
+  const masterNavLabel = helperProfile ? "Dashboard" : "Za majstore";
+
   return (
-    <div className={`app app--${mode}`}>
+    <div className={`app app--${mode}${mobileNavOpen ? " app--nav-open" : ""}`}>
       <header className="topbar">
-        <button className="brand" onClick={goHome} aria-label="Krećem početna">
+        <button className="brand" onClick={() => { closeMobileNav(); goHome(); }} aria-label="Krećem početna">
           <img className="brand-logo" src="/logo.webp" alt="Krećem" width={58} height={56} />
         </button>
 
@@ -2850,7 +2882,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               className={route === "home" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
               onClick={goHome}
             >
-              {requestId && route === "home" && screen !== "home" ? "Moj zahtev" : "Početna"}
+              {homeNavLabel}
             </button>
           )}
           <button
@@ -2860,10 +2892,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             O nama
           </button>
           <button
-            className={route === "login" || (loggedInAsMaster && route !== "about" && route !== "cookies") ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+            className={masterNavActive ? "top-nav__link top-nav__link--active" : "top-nav__link"}
             onClick={() => navigate(helperProfile ? "/dashboard" : "/login")}
           >
-            {helperProfile ? "Dashboard" : "Za majstore"}
+            {masterNavLabel}
           </button>
         </nav>
 
@@ -2871,7 +2903,57 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <span className="trust-dot" />
           Dostupno 24/7
         </div>
+
+        <button
+          type="button"
+          className={mobileNavOpen ? "topbar-menu-btn topbar-menu-btn--open" : "topbar-menu-btn"}
+          aria-label={mobileNavOpen ? "Zatvori meni" : "Otvori meni"}
+          aria-expanded={mobileNavOpen}
+          aria-controls="mobile-nav"
+          onClick={() => setMobileNavOpen((open) => !open)}
+        >
+          <span />
+          <span />
+          <span />
+        </button>
       </header>
+
+      {mobileNavOpen && (
+        <>
+          <button
+            type="button"
+            className="top-nav-backdrop"
+            aria-label="Zatvori meni"
+            onClick={closeMobileNav}
+          />
+          <nav id="mobile-nav" className="top-nav-drawer anim-enter" aria-label="Mobilna navigacija">
+            {!loggedInAsMaster && (
+              <button
+                className={route === "home" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+                onClick={() => { closeMobileNav(); goHome(); }}
+              >
+                {homeNavLabel}
+              </button>
+            )}
+            <button
+              className={route === "about" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+              onClick={() => { closeMobileNav(); navigate("/about"); }}
+            >
+              O nama
+            </button>
+            <button
+              className={masterNavActive ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+              onClick={() => { closeMobileNav(); navigate(helperProfile ? "/dashboard" : "/login"); }}
+            >
+              {masterNavLabel}
+            </button>
+            <div className="top-nav-drawer__trust">
+              <span className="trust-dot" />
+              Dostupno 24/7
+            </div>
+          </nav>
+        </>
+      )}
 
       {route === "home" && mode === "driver" && screen === "home" && (
         <section className="home-hero home-hero--driver anim-enter">
