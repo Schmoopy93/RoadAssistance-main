@@ -5,5 +5,7 @@ Allow: /login
 Allow: /cookies
 Disallow: /dashboard
 Disallow: /dashboard/
+Disallow: /admin
+Disallow: /admin/
 
 Sitemap: https://krecem.rs/sitemap.xml

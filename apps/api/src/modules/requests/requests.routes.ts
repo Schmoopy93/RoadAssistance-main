@@ -143,7 +143,11 @@ async function reconcileMatchingTimeouts(io: Server): Promise<void> {
 
 export function registerRequestRoutes(router: Router, io: Server): void {
   void reconcileMatchingTimeouts(io).catch((error) => {
-    console.warn("[requests] Failed to restore matching timeouts:", (error as Error).message);
+    const err = error as Error & { code?: string; meta?: unknown };
+    console.warn(
+      "[requests] Failed to restore matching timeouts:",
+      err.code ? `${err.code} ${err.message}`.trim() : err.message || err
+    );
   });
 
   // POST /api/v1/requests — create new request
@@ -389,12 +393,6 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         throw error;
       }
 
-      await wallet.grantWelcomeBonus(provider.id).catch((error) => {
-        console.warn(
-          "[requests] Welcome bonus skipped:",
-          (error as Error).message
-        );
-      });
       try {
         await wallet.reserve(provider.id, record.id, record.quoteAmount);
       } catch (e) {

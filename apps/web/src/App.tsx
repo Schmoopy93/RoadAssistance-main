@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import AdminApp from "./AdminApp";
 import KrecemApp from "./KrecemApp";
 import { ToastProvider } from "./toast";
 
@@ -11,6 +12,7 @@ export default function App() {
           <Route path="/about" element={<KrecemApp route="about" />} />
           <Route path="/cookies" element={<KrecemApp route="cookies" />} />
           <Route path="/login" element={<KrecemApp route="login" />} />
+          <Route path="/admin" element={<AdminApp />} />
           <Route path="/dashboard" element={<KrecemApp route="dashboard" />} />
           <Route path="/dashboard/requests" element={<KrecemApp route="requests" />} />
           <Route path="/dashboard/services" element={<KrecemApp route="services" />} />

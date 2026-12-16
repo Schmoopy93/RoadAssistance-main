@@ -17,7 +17,9 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:migrate:status": "prisma migrate status",
-    "db:seed": "prisma db seed"
+    "db:seed": "prisma db seed",
+    "env:check": "node scripts/check-env.mjs",
+    "env:local": "node scripts/ensure-local-env.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

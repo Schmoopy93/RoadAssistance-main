@@ -10,6 +10,7 @@ import {
   UserNotFoundError,
   getUser,
   getVehicleProfile,
+  revokeSession,
   sendOtp,
   setAccountStatus,
   upsertVehicleProfile,
@@ -24,6 +25,8 @@ import {
 import { isAdminRequest } from "../../http/admin-auth.js";
 import {
   clearCustomerSessionCookie,
+  readBearerToken,
+  readCookie,
   requireCustomer,
   setCustomerSessionCookie,
 } from "../../http/session-auth.js";
@@ -57,8 +60,7 @@ function mapAuthError(error: unknown, res: Response): Response | null {
 }
 
 function clientIp(req: Request): string {
-  const forwarded = req.header("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
+  if (typeof req.ip === "string" && req.ip.trim()) return req.ip.trim();
   return req.socket.remoteAddress || "unknown";
 }
 
@@ -115,7 +117,13 @@ export function registerAuthRoutes(router: Router): void {
     }
   });
 
-  router.delete("/api/v1/auth/session", async (_req: Request, res: Response) => {
+  router.delete("/api/v1/auth/session", async (req: Request, res: Response) => {
+    const token =
+      readCookie(req.header("cookie"), "customer_session") ??
+      readBearerToken(req);
+    if (token) {
+      await revokeSession(token);
+    }
     clearCustomerSessionCookie(res);
     return res.status(204).send();
   });

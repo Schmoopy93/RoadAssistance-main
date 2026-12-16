@@ -41,7 +41,10 @@ import {
   reserve,
   topup,
 } from "../src/domain/wallet.service.js";
-import { pickNearestEligibleProvider } from "../src/domain/auto-dispatch.service.js";
+import {
+  isAutoDispatchEnabled,
+  pickNearestEligibleProvider,
+} from "../src/domain/auto-dispatch.service.js";
 import type { StoredProvider, StoredRequest } from "../src/infrastructure/store.js";
 import {
   calculatePrice,
@@ -122,6 +125,22 @@ test("provider fleet enforces verification, presence and category rules", () => 
       ),
     ProviderNotAvailableError
   );
+});
+
+test("auto-dispatch is disabled in production unless explicitly enabled", () => {
+  const previousEnv = process.env.NODE_ENV;
+  const previousFlag = process.env.AUTO_DISPATCH;
+  try {
+    process.env.NODE_ENV = "production";
+    delete process.env.AUTO_DISPATCH;
+    assert.equal(isAutoDispatchEnabled(), false);
+    process.env.AUTO_DISPATCH = "true";
+    assert.equal(isAutoDispatchEnabled(), true);
+  } finally {
+    process.env.NODE_ENV = previousEnv;
+    if (previousFlag === undefined) delete process.env.AUTO_DISPATCH;
+    else process.env.AUTO_DISPATCH = previousFlag;
+  }
 });
 
 test("auto-dispatch selects the newest registered helper when locations are tied", () => {

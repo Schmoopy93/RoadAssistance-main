@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { io, type Socket } from "socket.io-client";
 import MapView from "./MapView";
@@ -540,6 +541,10 @@ type Mode = "driver" | "helper";
 type DriverScreen = "home" | "quote" | "waiting" | "tracking" | "complete";
 type HelperDashboardTab = "overview" | "requests" | "services" | "profile";
 type PaymentMethod = "CASH";
+type TopupSimMethod = "CARD" | "IPS" | "BANK_TRANSFER";
+type TopupSimStep = "pay" | "details" | "processing" | "success";
+
+const TOPUP_PRESETS_RSD = [2000, 5000, 10000, 20000] as const;
 type PaymentReservationStatus = "none" | "authorized" | "captured" | "failed";
 
 type PersistedDriverRequest = {
@@ -1207,6 +1212,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [walletLedger, setWalletLedger] = useState<WalletLedgerEntry[]>([]);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
   const [paymentStatus, setPaymentStatus] = useState<PaymentReservationStatus>("none");
+  const [topupOpen, setTopupOpen] = useState(false);
+  const [topupStep, setTopupStep] = useState<TopupSimStep>("pay");
+  const [topupAmount, setTopupAmount] = useState<number>(5000);
+  const [topupCustomAmount, setTopupCustomAmount] = useState("");
+  const [topupSimMethod, setTopupSimMethod] = useState<TopupSimMethod>("CARD");
+  const [topupCardNumber, setTopupCardNumber] = useState("");
+  const [topupCardExpiry, setTopupCardExpiry] = useState("");
+  const [topupCardCvc, setTopupCardCvc] = useState("");
+  const [topupBusy, setTopupBusy] = useState(false);
   const [editingServiceId, setEditingServiceId] = useState<string | null>(null);
   const [editingServicePrice, setEditingServicePrice] = useState<number | "">("");
   const [cookieConsent, setCookieConsent] = useState<CookieConsent | null>(() => loadCookieConsent());
@@ -1952,7 +1966,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       setCustomerOtpStep("code");
       if (data.debugCode) {
         setCustomerOtpCode(data.debugCode);
-        toast.success(`Kod za test: ${data.debugCode}`);
+        toast.success(`Demo SMS kod: ${data.debugCode}`);
       } else {
         toast.success("Kod je poslat SMS-om.");
       }
@@ -2442,28 +2456,69 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
   }
 
-  async function topupWallet(amountRsd = 5000) {
+  function openTopupSim() {
+    setTopupStep("pay");
+    setTopupAmount(5000);
+    setTopupCustomAmount("");
+    setTopupSimMethod("CARD");
+    setTopupCardNumber("");
+    setTopupCardExpiry("");
+    setTopupCardCvc("");
+    setTopupBusy(false);
+    setTopupOpen(true);
+  }
+
+  function closeTopupSim() {
+    if (topupBusy) return;
+    setTopupOpen(false);
+  }
+
+  function resolvedTopupAmount(): number {
+    if (topupCustomAmount.trim()) {
+      const parsed = Number(topupCustomAmount.replace(/\s/g, "").replace(",", "."));
+      return Number.isFinite(parsed) ? Math.round(parsed) : 0;
+    }
+    return topupAmount;
+  }
+
+  async function confirmTopupSimulation() {
     if (!helperProfile) return;
-    setLoading(true);
+    const amount = resolvedTopupAmount();
+    if (!Number.isFinite(amount) || amount < 500 || amount > 100_000) {
+      toast.error("Unesite iznos između 500 i 100.000 RSD.");
+      return;
+    }
+    if (topupSimMethod === "CARD") {
+      const digits = topupCardNumber.replace(/\D/g, "");
+      if (digits.length < 12 || topupCardExpiry.trim().length < 4 || topupCardCvc.trim().length < 3) {
+        toast.error("Unesite podatke kartice (simulacija).");
+        return;
+      }
+    }
+
+    setTopupBusy(true);
+    setTopupStep("processing");
+    await new Promise((resolve) => window.setTimeout(resolve, 1400));
     try {
-      const response = await fetch(`${API_URL}/api/v1/wallet/topup`, {
+      const response = await fetch(`${API_URL}/api/v1/wallet/me/topup`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         credentials: "include",
         body: JSON.stringify({
-          providerId: helperProfile.id,
-          amountRsd,
+          amountRsd: amount,
+          method: topupSimMethod,
           idempotencyKey: `topup-${helperProfile.id}-${Date.now()}`,
-          note: "Ručna dopuna kredita",
         }),
       });
       if (!response.ok) throw new Error(await readError(response));
       await refreshWallet(helperProfile.id);
-      toast.success(`Novčanik je dopunjen sa ${amountRsd.toLocaleString("sr-RS")} RSD.`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Dopuna kredita nije uspela.");
+      setTopupStep("success");
+      toast.success(`Novčanik dopunjen: +${amount.toLocaleString("sr-RS")} RSD`);
+    } catch (error) {
+      setTopupStep("details");
+      toast.error(error instanceof Error ? error.message : "Simulacija dopune nije uspela.");
     } finally {
-      setLoading(false);
+      setTopupBusy(false);
     }
   }
 
@@ -5143,13 +5198,21 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       </p>
                       <div className="wallet-card__actions">
                         <button
+                          type="button"
                           className="btn btn--primary btn--sm"
-                          onClick={() => void topupWallet(5000)}
-                          disabled={loading}
+                          onClick={(event) => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            openTopupSim();
+                          }}
+                          disabled={loading || !helperProfile}
                         >
-                          Dopuni kredite (+5.000)
+                          Dopuni kredite
                         </button>
                       </div>
+                      <p className="wallet-card__note">
+                        Dopuni svoj novčanik karticom, IPS-om ili virmanom. (Plaćanje je za sada demo — bez prave naplate.)
+                      </p>
                       {walletLedger.length > 0 && (
                         <div className="wallet-ledger">
                           <span className="form-kicker">Poslednje stavke</span>
@@ -5181,6 +5244,214 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           </section>
         )}
       </main>
+
+      {topupOpen && helperProfile && createPortal(
+        <div
+          className="request-modal-backdrop topup-sim-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="topup-sim-title"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeTopupSim();
+          }}
+        >
+          <section className="request-modal topup-sim anim-pop">
+            <div className="request-modal__head">
+              <span className="form-kicker">Dopuna novčanika</span>
+              <h2 id="topup-sim-title">Dodaj kredite</h2>
+              <p>Izaberi iznos i način plaćanja — kao na drugim aplikacijama.</p>
+            </div>
+
+            {topupStep === "pay" && (
+              <div className="topup-sim__body">
+                <span className="form-kicker">Iznos</span>
+                <div className="topup-sim__presets">
+                  {TOPUP_PRESETS_RSD.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`topup-sim__preset${topupAmount === preset && !topupCustomAmount ? " is-active" : ""}`}
+                      onClick={() => {
+                        setTopupAmount(preset);
+                        setTopupCustomAmount("");
+                      }}
+                    >
+                      {preset.toLocaleString("sr-RS")} RSD
+                    </button>
+                  ))}
+                </div>
+                <label className="field">
+                  <span>Drugi iznos</span>
+                  <input
+                    inputMode="numeric"
+                    placeholder="npr. 7500"
+                    value={topupCustomAmount}
+                    onChange={(event) => setTopupCustomAmount(event.target.value)}
+                  />
+                </label>
+
+                <span className="form-kicker">Način plaćanja</span>
+                <div className="topup-sim__methods">
+                  {(
+                    [
+                      { id: "CARD" as const, title: "Kartica", hint: "Visa / Mastercard (demo forma)" },
+                      { id: "IPS" as const, title: "IPS skeniraj", hint: "QR uplatnica za mobilno bankarstvo" },
+                      { id: "BANK_TRANSFER" as const, title: "Virman", hint: "Uplata na račun platforme" },
+                    ]
+                  ).map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      className={`topup-sim__method${topupSimMethod === option.id ? " is-active" : ""}`}
+                      onClick={() => setTopupSimMethod(option.id)}
+                    >
+                      <strong>{option.title}</strong>
+                      <span>{option.hint}</span>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="request-modal__actions">
+                  <button type="button" className="btn btn--ghost" onClick={closeTopupSim}>Otkaži</button>
+                  <button
+                    type="button"
+                    className="btn btn--primary"
+                    onClick={() => {
+                      const amount = resolvedTopupAmount();
+                      if (amount < 500 || amount > 100_000) {
+                        toast.error("Unesite iznos između 500 i 100.000 RSD.");
+                        return;
+                      }
+                      setTopupStep("details");
+                    }}
+                  >
+                    Nastavi na uplatu
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {topupStep === "details" && topupSimMethod === "CARD" && (
+              <div className="topup-sim__body">
+                <span className="form-kicker">Podaci kartice</span>
+                <p className="topup-sim__summary">
+                  Iznos: <strong>{resolvedTopupAmount().toLocaleString("sr-RS")} RSD</strong>
+                </p>
+                <label className="field">
+                  <span>Broj kartice</span>
+                  <input
+                    inputMode="numeric"
+                    placeholder="4111 1111 1111 1111"
+                    value={topupCardNumber}
+                    onChange={(event) => setTopupCardNumber(event.target.value)}
+                    autoComplete="cc-number"
+                  />
+                </label>
+                <div className="topup-sim__row">
+                  <label className="field">
+                    <span>Važi do</span>
+                    <input
+                      placeholder="MM/GG"
+                      value={topupCardExpiry}
+                      onChange={(event) => setTopupCardExpiry(event.target.value)}
+                      autoComplete="cc-exp"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>CVC</span>
+                    <input
+                      inputMode="numeric"
+                      placeholder="123"
+                      value={topupCardCvc}
+                      onChange={(event) => setTopupCardCvc(event.target.value)}
+                      autoComplete="cc-csc"
+                    />
+                  </label>
+                </div>
+                <p className="wallet-card__note">Bilo koji broj ≥12 cifara prolazi — nema prave naplate.</p>
+                <div className="request-modal__actions">
+                  <button type="button" className="btn btn--ghost" onClick={() => setTopupStep("pay")}>Nazad</button>
+                  <button type="button" className="btn btn--primary" disabled={topupBusy} onClick={() => void confirmTopupSimulation()}>
+                    Plati {resolvedTopupAmount().toLocaleString("sr-RS")} RSD
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {topupStep === "details" && topupSimMethod === "IPS" && (
+              <div className="topup-sim__body">
+                <span className="form-kicker">IPS uplatnica</span>
+                <div className="topup-sim__qr" aria-hidden="true">
+                  <svg viewBox="0 0 120 120" width="148" height="148">
+                    <rect width="120" height="120" fill="#f7f4ee" rx="8" />
+                    {[
+                      [8, 8, 28, 28], [84, 8, 28, 28], [8, 84, 28, 28],
+                      [44, 16, 8, 8], [60, 16, 8, 8], [44, 32, 8, 8],
+                      [76, 44, 8, 8], [52, 52, 16, 16], [36, 68, 8, 8],
+                      [68, 68, 8, 8], [84, 84, 8, 8], [100, 68, 8, 8],
+                      [52, 84, 8, 8], [68, 100, 8, 8],
+                    ].map(([x, y, w, h], index) => (
+                      <rect key={index} x={x} y={y} width={w} height={h} fill="#121826" />
+                    ))}
+                  </svg>
+                </div>
+                <p className="topup-sim__summary">
+                  Skeniraj u banking app-u · {resolvedTopupAmount().toLocaleString("sr-RS")} RSD
+                  <br />
+                  <small>Referenca: KRC-{helperProfile.id.slice(0, 8).toUpperCase()}</small>
+                </p>
+                <div className="request-modal__actions">
+                  <button type="button" className="btn btn--ghost" onClick={() => setTopupStep("pay")}>Nazad</button>
+                  <button type="button" className="btn btn--primary" disabled={topupBusy} onClick={() => void confirmTopupSimulation()}>
+                    Potvrdi skeniranje
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {topupStep === "details" && topupSimMethod === "BANK_TRANSFER" && (
+              <div className="topup-sim__body">
+                <span className="form-kicker">Uplata na račun</span>
+                <div className="topup-sim__bank">
+                  <div><span>Primalac</span><strong>Krećem d.o.o. (demo)</strong></div>
+                  <div><span>Račun</span><strong>265-0000000001234-56</strong></div>
+                  <div><span>Iznos</span><strong>{resolvedTopupAmount().toLocaleString("sr-RS")} RSD</strong></div>
+                  <div><span>Poziv na broj</span><strong>97 {helperProfile.id.replace(/\D/g, "").slice(0, 10) || "1234567890"}</strong></div>
+                </div>
+                <p className="wallet-card__note">Klik na potvrdu simulira da je uplata stigla.</p>
+                <div className="request-modal__actions">
+                  <button type="button" className="btn btn--ghost" onClick={() => setTopupStep("pay")}>Nazad</button>
+                  <button type="button" className="btn btn--primary" disabled={topupBusy} onClick={() => void confirmTopupSimulation()}>
+                    Potvrdi uplatu
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {topupStep === "processing" && (
+              <div className="topup-sim__body topup-sim__body--center">
+                <div className="topup-sim__spinner" aria-hidden="true" />
+                <p>Obrada plaćanja…</p>
+              </div>
+            )}
+
+            {topupStep === "success" && (
+              <div className="topup-sim__body topup-sim__body--center">
+                <p className="topup-sim__success">
+                  +{resolvedTopupAmount().toLocaleString("sr-RS")} RSD
+                </p>
+                <p>Uplata je evidentirana. Krediti su na tvom novčaniku.</p>
+                <div className="request-modal__actions">
+                  <button type="button" className="btn btn--primary" onClick={closeTopupSim}>
+                    Zatvori
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>,
+        document.body
+      )}
 
       {cookieConsent === null && (
         <aside className="cookie-banner" role="dialog" aria-label="Saglasnost za kolačiće">

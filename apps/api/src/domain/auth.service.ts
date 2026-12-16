@@ -1,5 +1,9 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { createSmsSender, SmsNotConfiguredError } from "./sms.service.js";
+import {
+  createSmsSender,
+  isSmsSimulationEnabled,
+  SmsNotConfiguredError,
+} from "./sms.service.js";
 
 export { SmsNotConfiguredError };
 
@@ -150,7 +154,8 @@ function generateOtpCode(): string {
 }
 
 function includeDebugCode(): boolean {
-  return process.env.NODE_ENV !== "production";
+  // U produkciji sa SMS_SIMULATION=true vraćamo kod u API odgovoru (Fly demo).
+  return process.env.NODE_ENV !== "production" || isSmsSimulationEnabled();
 }
 
 interface AuthRepository {
@@ -158,6 +163,7 @@ interface AuthRepository {
   verifyOtp(phone: string, code: string): Promise<OtpVerifyResult>;
   getUser(userId: string): Promise<AuthUser>;
   resolveSession(sessionToken: string): Promise<AuthUser>;
+  revokeSession(sessionToken: string): Promise<void>;
   setAccountStatus(userId: string, status: AccountStatus): Promise<AuthUser>;
   getVehicle(userId: string): Promise<VehicleProfile | null>;
   upsertVehicle(
@@ -292,6 +298,10 @@ class InMemoryAuthRepository implements AuthRepository {
       throw new UnauthorizedSessionError();
     }
     return this.getUser(session.userId);
+  }
+
+  async revokeSession(sessionToken: string): Promise<void> {
+    this.sessions.delete(hashSessionToken(sessionToken));
   }
 
   async setAccountStatus(userId: string, status: AccountStatus): Promise<AuthUser> {
@@ -487,6 +497,12 @@ class PrismaAuthRepository implements AuthRepository {
     return this.mapUser(session.user);
   }
 
+  async revokeSession(sessionToken: string): Promise<void> {
+    await this.prisma.customerSession.deleteMany({
+      where: { tokenHash: hashSessionToken(sessionToken) },
+    });
+  }
+
   async setAccountStatus(userId: string, status: AccountStatus): Promise<AuthUser> {
     const user = await this.prisma.user.update({
       where: { id: userId },
@@ -596,6 +612,10 @@ export async function getUser(userId: string): Promise<AuthUser> {
 
 export async function resolveSession(sessionToken: string): Promise<AuthUser> {
   return (await getRepository()).resolveSession(sessionToken);
+}
+
+export async function revokeSession(sessionToken: string): Promise<void> {
+  return (await getRepository()).revokeSession(sessionToken);
 }
 
 export async function setAccountStatus(

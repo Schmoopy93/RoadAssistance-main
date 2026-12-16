@@ -15,6 +15,8 @@ services:
       timeout: 5s
       retries: 10
 
+  # Lokalni full-stack image. Nije produkcioni host — NODE_ENV=development
+  # da console SMS i lokalni admin key rade. Za pravu produkciju koristi Fly + secrets.
   app:
     build:
       context: .
@@ -24,13 +26,15 @@ services:
     ports:
       - "4000:4000"
     environment:
-      NODE_ENV: production
+      NODE_ENV: development
       PORT: "4000"
       USE_DATABASE: "true"
       DATABASE_URL: postgresql://postgres:postgres@db:5432/road_assistance?schema=krecem
-      CORS_ORIGINS: http://localhost:4000
+      CORS_ORIGINS: http://localhost:4000,http://localhost:5173
       SMS_PROVIDER: console
-      PROVIDER_AUTO_VERIFY: "true"
+      PROVIDER_AUTO_VERIFY: "false"
+      AUTO_DISPATCH: "false"
+      CATALOG_ADMIN_KEY: ${CATALOG_ADMIN_KEY:-local-admin-change-me}
     depends_on:
       db:
         condition: service_healthy

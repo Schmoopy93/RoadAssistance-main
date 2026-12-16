@@ -9,6 +9,7 @@ import { getStore } from "../src/infrastructure/store.js";
 
 let server: Server;
 let baseUrl: string;
+const TEST_ADMIN_KEY = "test-admin-key-16c";
 
 async function providerCookie(providerId: string): Promise<string> {
   const store = await getStore();
@@ -18,6 +19,22 @@ async function providerCookie(providerId: string): Promise<string> {
   return `provider_session=${session.token}`;
 }
 
+function adminHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    "content-type": "application/json",
+    "x-catalog-admin-key": TEST_ADMIN_KEY,
+    ...extra,
+  };
+}
+
+async function adminTopup(providerId: string, amountRsd: number, idempotencyKey: string) {
+  return fetch(`${baseUrl}/api/v1/wallet/topup`, {
+    method: "POST",
+    headers: adminHeaders(),
+    body: JSON.stringify({ providerId, amountRsd, idempotencyKey }),
+  });
+}
+
 function firstCookie(header: string | null): string {
   assert.ok(header);
   return header.split(",")[0]?.split(";")[0] ?? header.split(";")[0];
@@ -25,6 +42,7 @@ function firstCookie(header: string | null): string {
 
 test.before(async () => {
   process.env.NODE_ENV = "test";
+  process.env.CATALOG_ADMIN_KEY = TEST_ADMIN_KEY;
   server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -59,14 +77,45 @@ test("health, quote and roadside request flow", async () => {
   assert.equal(untrustedOrigin.headers.get("access-control-allow-origin"), null);
 
   const p1 = await providerCookie("provider-1");
-  await fetch(`${baseUrl}/api/v1/wallet/topup`, {
+  const topupSelfLegacy = await fetch(`${baseUrl}/api/v1/wallet/topup`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: p1 },
     body: JSON.stringify({
+      providerId: "provider-1",
       amountRsd: 1000,
-      idempotencyKey: "api-flow-topup"
-    })
+      idempotencyKey: "api-flow-topup-self-legacy",
+      note: "Ručna dopuna kredita",
+    }),
   });
+  assert.equal(topupSelfLegacy.status, 201);
+
+  const topupWithoutSession = await fetch(`${baseUrl}/api/v1/wallet/topup`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      providerId: "provider-1",
+      amountRsd: 1000,
+      idempotencyKey: "api-flow-topup-no-session",
+    }),
+  });
+  assert.equal(topupWithoutSession.status, 401);
+
+  const topupOk = await adminTopup("provider-1", 1000, "api-flow-topup");
+  assert.equal(topupOk.status, 201);
+
+  const selfTopup = await fetch(`${baseUrl}/api/v1/wallet/me/topup`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: p1 },
+    body: JSON.stringify({
+      amountRsd: 500,
+      method: "IPS",
+      idempotencyKey: "api-flow-self-topup",
+    }),
+  });
+  assert.equal(selfTopup.status, 201);
+  const selfTopupBody = await selfTopup.json();
+  assert.equal(selfTopupBody.settlement, "simulated");
+  assert.equal(selfTopupBody.method, "IPS");
 
   const quoteResponse = await fetch(`${baseUrl}/api/v1/quotes`, {
     method: "POST",
@@ -163,6 +212,8 @@ test("professional-only interventions are quoted and assigned to professional pr
   assert.equal(rejected.status, 403);
 
   const p2 = await providerCookie("provider-2");
+  const topupP2 = await adminTopup("provider-2", 5000, "professional-flow-topup");
+  assert.equal(topupP2.status, 201);
   const accepted = await fetch(`${baseUrl}/api/v1/requests/${request.id}/accept`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: p2 },
@@ -227,7 +278,7 @@ test("provider fleet status and category gates", async () => {
   const restoreCategories = await fetch(`${baseUrl}/api/v1/providers/provider-1/categories`, {
     method: "PUT",
     headers: { "content-type": "application/json", cookie: p1 },
-    body: JSON.stringify({ categories: [] })
+    body: JSON.stringify({ categories: ["JUMP_START", "TIRE_ASSIST", "FUEL_DELIVERY"] })
   });
   assert.equal(restoreCategories.status, 200);
 
@@ -242,14 +293,8 @@ test("provider fleet status and category gates", async () => {
 
 test("payment reservation and PIN completion", async () => {
   const p1 = await providerCookie("provider-1");
-  await fetch(`${baseUrl}/api/v1/wallet/topup`, {
-    method: "POST",
-    headers: { "content-type": "application/json", cookie: p1 },
-    body: JSON.stringify({
-      amountRsd: 1000,
-      idempotencyKey: "payment-flow-topup"
-    })
-  });
+  const topupOk = await adminTopup("provider-1", 5000, "payment-flow-topup");
+  assert.equal(topupOk.status, 201);
   const created = await fetch(`${baseUrl}/api/v1/requests`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -345,7 +390,7 @@ test("auth OTP, vehicle profile and banned cash request guard", async () => {
 
   const banResponse = await fetch(`${baseUrl}/api/v1/users/${verified.user.id}/status`, {
     method: "PATCH",
-    headers: { "content-type": "application/json" },
+    headers: adminHeaders(),
     body: JSON.stringify({ status: "BANNED_CASH" })
   });
   assert.equal(banResponse.status, 200);
@@ -359,6 +404,17 @@ test("auth OTP, vehicle profile and banned cash request guard", async () => {
     })
   });
   assert.equal(blockedRequest.status, 403);
+
+  const logout = await fetch(`${baseUrl}/api/v1/auth/session`, {
+    method: "DELETE",
+    headers: { cookie: customerCookie },
+  });
+  assert.equal(logout.status, 204);
+
+  const meAfterLogout = await fetch(`${baseUrl}/api/v1/auth/me`, {
+    headers: { cookie: customerCookie },
+  });
+  assert.equal(meAfterLogout.status, 401);
 });
 
 test("OTP session creates authenticated request", async () => {
@@ -488,6 +544,16 @@ test("provider session, profile and service list", async () => {
     `${registered.id}: ${publicServicesBody}`
   );
   assert.equal(JSON.parse(publicServicesBody).services[0].priceRsd, 3500);
+
+  const verifyRegistered = await fetch(
+    `${baseUrl}/api/v1/providers/${registered.id}/verify`,
+    {
+      method: "POST",
+      headers: adminHeaders(),
+      body: JSON.stringify({ decision: "VERIFIED" }),
+    }
+  );
+  assert.equal(verifyRegistered.status, 200);
 
   const onlineResponse = await fetch(
     `${baseUrl}/api/v1/providers/${registered.id}/status`,

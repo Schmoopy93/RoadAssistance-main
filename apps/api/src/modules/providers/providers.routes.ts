@@ -79,6 +79,54 @@ function assertSelfProvider(sessionProviderId: string, routeId: string): void {
   }
 }
 
+const registerByIp = new Map<string, { count: number; resetAt: number }>();
+const registerByPhone = new Map<string, number>();
+const REGISTER_IP_WINDOW_MS = 60_000;
+const REGISTER_IP_MAX = 5;
+const REGISTER_PHONE_COOLDOWN_MS = 60_000;
+
+class ProviderRegisterRateLimitError extends Error {
+  constructor() {
+    super("Previše pokušaja registracije. Sačekajte minut i pokušajte ponovo.");
+    this.name = "ProviderRegisterRateLimitError";
+  }
+}
+
+function clientIp(req: Request): string {
+  if (typeof req.ip === "string" && req.ip.trim()) return req.ip.trim();
+  return req.socket.remoteAddress || "unknown";
+}
+
+function assertProviderRegisterRateLimit(ip: string, phone: string): void {
+  const now = Date.now();
+  const lastPhone = registerByPhone.get(phone) ?? 0;
+  if (now - lastPhone < REGISTER_PHONE_COOLDOWN_MS) {
+    throw new ProviderRegisterRateLimitError();
+  }
+
+  let bucket = registerByIp.get(ip);
+  if (!bucket || now >= bucket.resetAt) {
+    bucket = { count: 0, resetAt: now + REGISTER_IP_WINDOW_MS };
+    registerByIp.set(ip, bucket);
+  }
+  if (bucket.count >= REGISTER_IP_MAX) {
+    throw new ProviderRegisterRateLimitError();
+  }
+
+  bucket.count += 1;
+  registerByPhone.set(phone, now);
+}
+
+async function grantWelcomeBonusIfVerified(providerId: string): Promise<boolean> {
+  try {
+    await wallet.grantWelcomeBonus(providerId);
+    return true;
+  } catch (error) {
+    console.warn("[providers] Welcome bonus skipped:", (error as Error).message);
+    return false;
+  }
+}
+
 export function registerProviderRoutes(router: Router): void {
   router.post("/api/v1/providers/session", async (req: Request, res: Response) => {
     const parsed = providerLoginSchema.safeParse(req.body);
@@ -296,10 +344,27 @@ export function registerProviderRoutes(router: Router): void {
   router.get("/api/v1/providers", async (req: Request, res: Response) => {
     const store = await getStore();
     const all = String(req.query.all) === "true";
+    if (all && !isAdminRequest(req)) {
+      return res.status(403).json({ error: "Admin authorization required" });
+    }
+    const statusFilter = typeof req.query.status === "string" ? req.query.status.trim().toUpperCase() : "";
     const providers = all
       ? await store.listProviders()
       : await store.findVerifiedAvailableProviders();
-    return res.json(await Promise.all(providers.map((p) => toFleetJson(p))));
+    const filtered = statusFilter && all
+      ? providers.filter((provider) => provider.verificationStatus === statusFilter)
+      : providers;
+    const mapped = await Promise.all(filtered.map(async (provider) => {
+      const base = await toFleetJson(provider);
+      if (!all || !base) return base;
+      return {
+        ...base,
+        phone: provider.phone ?? null,
+        createdAt: provider.createdAt?.toISOString() ?? null,
+      };
+    }));
+    // Admin lista: objekat sa phone/createdAt. Javni listing ostaje niz (kompatibilnost).
+    return res.json(all ? { providers: mapped } : mapped);
   });
 
   router.get("/api/v1/providers/catalog", async (req: Request, res: Response) => {
@@ -400,6 +465,17 @@ export function registerProviderRoutes(router: Router): void {
       throw error;
     }
 
+    if (process.env.NODE_ENV !== "test") {
+      try {
+        assertProviderRegisterRateLimit(clientIp(req), phone);
+      } catch (error) {
+        if (error instanceof ProviderRegisterRateLimitError) {
+          return res.status(429).json({ error: error.message });
+        }
+        throw error;
+      }
+    }
+
     const store = await getStore();
     if (await store.findProviderByPhone(phone)) {
       return res.status(409).json({ error: "Provider with this phone number already exists." });
@@ -426,10 +502,8 @@ export function registerProviderRoutes(router: Router): void {
       throw error;
     }
 
-    const autoVerifyEnv = process.env.PROVIDER_AUTO_VERIFY;
-    const autoVerify = config.nodeEnv === "production"
-      ? autoVerifyEnv === "true"
-      : autoVerifyEnv !== "false";
+    // Samo eksplicitno "true" — inače PENDING + admin verify (i u developmentu).
+    const autoVerify = process.env.PROVIDER_AUTO_VERIFY === "true";
 
     const created = await store.createProvider({
       userId: randomUUID(),
@@ -448,13 +522,10 @@ export function registerProviderRoutes(router: Router): void {
       serviceRadiusKm: parsed.data.serviceRadiusKm,
     });
 
-    let welcomeBonusGranted = false;
-    try {
-      await wallet.grantWelcomeBonus(created.id);
-      welcomeBonusGranted = true;
-    } catch (error) {
-      console.warn("[providers] Welcome bonus failed:", (error as Error).message);
-    }
+    // Welcome bonus samo za VERIFIED (admin verify ili eksplicitni auto-verify).
+    const welcomeBonusGranted = autoVerify
+      ? await grantWelcomeBonusIfVerified(created.id)
+      : false;
 
     const session = await createProviderSession(created);
     setProviderSessionCookie(res, session.token, session.expiresAt);
@@ -471,7 +542,7 @@ export function registerProviderRoutes(router: Router): void {
           : welcomeBonusGranted
             ? `Nalog je kreiran. Dobili ste ${wallet.WELCOME_BONUS_RSD.toLocaleString("sr-RS")} RSD welcome bonus. Dopunite profil sa bar jednom veštinom da primate zahteve.`
             : "Nalog je kreiran. Dopunite profil sa bar jednom veštinom da primate zahteve."
-        : "Nalog je kreiran i čeka verifikaciju administratora.",
+        : "Nalog je kreiran i čeka verifikaciju administratora. Welcome bonus stiže tek posle odobrenja.",
     });
   });
 
@@ -602,10 +673,17 @@ export function registerProviderRoutes(router: Router): void {
       workStatus:
         decision.data.decision === "VERIFIED" ? provider.workStatus : "OFFLINE",
     });
+
+    let welcomeBonusGranted = false;
+    if (decision.data.decision === "VERIFIED" && provider.verificationStatus !== "VERIFIED") {
+      welcomeBonusGranted = await grantWelcomeBonusIfVerified(updated.id);
+    }
+
     return res.json({
       id: updated.id,
       verificationStatus: updated.verificationStatus,
       workStatus: updated.workStatus,
+      welcomeBonusRsd: welcomeBonusGranted ? wallet.WELCOME_BONUS_RSD : 0,
     });
   });
 

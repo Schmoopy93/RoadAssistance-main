@@ -1,4 +1,6 @@
 # Krećem on Fly.io — app name can be changed with `fly apps create` / `fly launch`.
+# Secrets (ne u ovom fajlu): DATABASE_URL, CORS_ORIGINS, CATALOG_ADMIN_KEY
+# Za pravi SMS kasnije: SMS_PROVIDER=http + secrets SMS_HTTP_URL / SMS_HTTP_TOKEN, SMS_SIMULATION=false
 app = "krecem"
 primary_region = "fra"
 
@@ -13,7 +15,9 @@ primary_region = "fra"
   PORT = "4000"
   USE_DATABASE = "true"
   SMS_PROVIDER = "console"
-  PROVIDER_AUTO_VERIFY = "true"
+  SMS_SIMULATION = "true"
+  PROVIDER_AUTO_VERIFY = "false"
+  AUTO_DISPATCH = "false"
 
 [http_service]
   internal_port = 4000

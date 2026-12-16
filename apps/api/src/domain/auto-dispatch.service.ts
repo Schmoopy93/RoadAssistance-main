@@ -42,25 +42,14 @@ export function pickNearestEligibleProvider(
 }
 
 async function ensureCredits(provider: StoredProvider, requestId: string, quoteAmount: number) {
-  await wallet.grantWelcomeBonus(provider.id).catch(() => undefined);
-  try {
-    await wallet.reserve(provider.id, requestId, quoteAmount);
-  } catch (error) {
-    if (!wallet.isInsufficientCreditsError(error)) throw error;
-    await wallet.topup(
-      provider.id,
-      Math.max(5_000, quoteAmount),
-      `auto-topup:${requestId}:${provider.id}`,
-      "Auto top-up for dispatch"
-    );
-    await wallet.reserve(provider.id, requestId, quoteAmount);
-  }
+  await wallet.reserve(provider.id, requestId, quoteAmount);
 }
 
 export function isAutoDispatchEnabled(): boolean {
   if (process.env.NODE_ENV === "test") return false;
-  if (process.env.AUTO_DISPATCH === "false") return false;
-  return true;
+  if (process.env.AUTO_DISPATCH === "true") return true;
+  if (process.env.NODE_ENV === "production") return false;
+  return process.env.AUTO_DISPATCH !== "false";
 }
 
 export function scheduleAutoDispatch(
