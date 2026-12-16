@@ -248,42 +248,50 @@ type CatalogVertical = {
 };
 
 const FALLBACK_VERTICALS: CatalogVertical[] = [
-  { code: "ROADSIDE", label: "Putna pomoć", hint: "Kvarovi i asistencija na putu" },
-  { code: "AUTO_SERVICE", label: "Auto servis", hint: "Servis i popravke u radionici" },
-  { code: "PLUMBING", label: "Vodoinstalater", hint: "Voda, kanalizacija, grejanje" },
-  { code: "ELECTRICAL_HOME", label: "Električar", hint: "Kućne i poslovne instalacije" },
-  { code: "HVAC", label: "Klima i grejanje", hint: "Montaža i servis klima uređaja" },
-  { code: "LOCKSMITH", label: "Bravar", hint: "Brave, ključevi, hitno otvaranje" },
-  { code: "CLEANING", label: "Čišćenje", hint: "Stan, kancelarija, dubinsko čišćenje" },
-  { code: "HANDYMAN", label: "Majstorski radovi", hint: "Sitne popravke i montaže" },
-  { code: "APPLIANCE", label: "Servis uređaja", hint: "Veš mašine, frižideri, šporeti" },
-  { code: "PAINTING", label: "Moleraj", hint: "Unutrašnje i spoljašnje farbanje" },
-  { code: "CARPENTRY", label: "Stolarija", hint: "Nameštaj, vrata, montaža" },
-  { code: "GLASS", label: "Staklo i PVC", hint: "Prozori, stakla, roletene" },
-  { code: "TILE", label: "Keramičar", hint: "Pločice, fugovanje, hidroizolacija" },
-  { code: "ROOFING", label: "Krovovi i oluci", hint: "Popravka krova, oluci, izolacija" },
-  { code: "DRYWALL", label: "Gipsarske radove", hint: "Pregradni zidovi, plafoni, knauf" },
-  { code: "MOVING", label: "Selidbe", hint: "Pakovanje, prenos, demontaža" },
-  { code: "PEST_CONTROL", label: "Dezinsekcija", hint: "Insekti, glodari, preventiva" },
-  { code: "LANDSCAPING", label: "Bašta i dvorište", hint: "Košenje, uređenje, održavanje" },
-  { code: "FENCE", label: "Ograde i kapije", hint: "Montaža, popravka, automatika" },
-  { code: "IT_HOME", label: "IT i pametni dom", hint: "Mreža, TV, pametni uređaji" },
+  { code: "ROAD_BATTERY", label: "Pomoć na putu — akumulator", hint: "Startovanje i akumulator 24/7" },
+  { code: "ROAD_TIRES", label: "Pomoć na putu — gume", hint: "Vulkanizer i zamena točka 24/7" },
+  { code: "ROAD_FLUIDS", label: "Pomoć na putu — gorivo i tečnosti", hint: "Gorivo, ulje, antifriz, AdBlue" },
+  { code: "AUTO_LOCKSMITH", label: "Auto-bravar", hint: "Otključavanje vozila bez oštećenja" },
+  { code: "FIELD_AUTO_TECH", label: "Terenska auto-mehanika", hint: "OBD2, elektrika i hitne popravke" },
+  { code: "TOW_RECOVERY", label: "Šlep i izvlačenje", hint: "Šlep služba i izvlačenje vozila" },
+  { code: "PLUMBING_EMERGENCY", label: "Vodoinstalater — hitno", hint: "Curenje, odgušenje, bojler" },
+  { code: "ELECTRICAL_EMERGENCY", label: "Električar — hitno", hint: "Nestanak struje i tabela" },
+  { code: "LOCKSMITH_HOME", label: "Bravar — stanovi i lokali", hint: "Otključavanje i zamena brava" },
+  { code: "HEATING_GAS_EMERGENCY", label: "Grejanje i gas — hitno", hint: "Kotlovi, radijatori, pumpe" },
+  { code: "AC_EMERGENCY", label: "Klima — hitno", hint: "Hitne intervencije na klimi" },
+  { code: "AUTO_LOGISTICS", label: "Auto-logistika i kurir", hint: "Safe driver i hitne dostave" },
+  { code: "B2B_EMERGENCY", label: "Hitno održavanje lokala", hint: "B2B intervencije 24/7" },
+  { code: "APPLIANCE_SERVICE", label: "Servis bele tehnike", hint: "Veš mašine, frižideri, šporeti" },
+  { code: "PLUMBING_SCHEDULED", label: "Vodoinstalater — redovno", hint: "Slavine, WC, bojler po dogovoru" },
+  { code: "ELECTRICAL_SCHEDULED", label: "Električar — redovno", hint: "Rasveta, utičnice, priključci" },
+  { code: "AC_SERVICE_INSTALL", label: "Servis i montaža klime", hint: "Pranje, freon, montaža" },
+  { code: "HANDYMAN", label: "Kućni majstor", hint: "Sitne popravke i montaže" },
+  { code: "WINDOWS_DOORS", label: "Stolarija, PVC i ALU", hint: "Prozori, vrata, okovi" },
+  { code: "BLINDS_SCREENS", label: "Roletne i komarnici", hint: "Roletne, venecijaneri, komarnici" },
+  { code: "PAINT_DRYWALL", label: "Moleraj i gips", hint: "Krečenje, gips, buđ" },
+  { code: "FLOORS_TILES", label: "Keramika i podovi", hint: "Pločice, fuge, laminat" },
+  { code: "WELDING_FIELD", label: "Bravarsko-varilački radovi", hint: "Kapije, ograde, gelenderi" },
+  { code: "AUTO_CARE_FIELD", label: "Auto-nega i pregledi", hint: "Pregled, klima, točkovi na adresi" },
+  { code: "IT_NETWORK", label: "IT podrška na adresi", hint: "Wi-Fi, PC, štampači" },
+  { code: "SECURITY_SMART", label: "Video nadzor i smart home", hint: "Kamere, interfon, pametni uređaji" },
+  { code: "MOVING_HELP", label: "Kombi, selidbe i nošenje", hint: "Prevoz, selidbe, fizička pomoć" },
+  { code: "CLEANING_DEEP", label: "Čišćenje i dubinsko pranje", hint: "Nameštaj, stan, posle majstora" },
+  { code: "YARD_GARDEN", label: "Dvorište i bašta", hint: "Košenje, orezivanje, sneg" },
+  { code: "PEST_CONTROL", label: "Dezinsekcija i deratizacija", hint: "Ose, bube, glodari" },
+  { code: "PET_SERVICES", label: "Usluge za ljubimce", hint: "Prevoz, šetanje, obilazak" },
 ];
 
 const FALLBACK_CATEGORIES: CatalogJob[] = [
-  { value: "battery", label: "Akumulator", hint: "Paljenje na kablove", code: "JUMP_START", verticalCode: "ROADSIDE" },
-  { value: "flat tire", label: "Guma", hint: "Zamena / krpljenje", code: "TIRE_ASSIST", verticalCode: "ROADSIDE" },
-  { value: "fuel", label: "Gorivo", hint: "Dostava do vozila", code: "FUEL_DELIVERY", verticalCode: "ROADSIDE" },
-  { value: "lockout", label: "Zaključano", hint: "Otvaranje bez oštećenja", code: "LOCKOUT", verticalCode: "ROADSIDE" },
-  { value: "towing", label: "Šlep", hint: "Prevoz do servisa", code: "TOW_OTHER", verticalCode: "ROADSIDE" },
-  { value: "mechanic", label: "Mehaničar", hint: "Popravka na terenu", code: "MECHANIC", verticalCode: "ROADSIDE" },
-  { value: "accident", label: "Nezgoda", hint: "Hitna asistencija", code: "ACCIDENT", verticalCode: "ROADSIDE" },
-  { value: "electrical", label: "Elektrika", hint: "Dijagnostika kvarova", code: "ELECTRICAL", verticalCode: "ROADSIDE" },
-  { value: "winch", label: "Lanac / izvlačenje", hint: "Izvlačenje zaglavljenog vozila", code: "WINCH_RECOVERY", verticalCode: "ROADSIDE" },
-  { value: "spare tire", label: "Rezervna guma", hint: "Montaža rezervnog točka", code: "SPARE_TIRE", verticalCode: "ROADSIDE" },
+  { value: "battery", label: "Paljenje na kablove / buster", hint: "Putnička i kombi vozila", code: "BATTERY_JUMP_CABLES", verticalCode: "ROAD_BATTERY" },
+  { value: "flat tire", label: "Zamena rezervnim točkom", hint: "Probušena guma", code: "TIRE_SPARE_SWAP", verticalCode: "ROAD_TIRES" },
+  { value: "fuel", label: "Dostava benzina / dizela", hint: "Hitna dostava na lokaciju", code: "FUEL_DELIVER_SITE", verticalCode: "ROAD_FLUIDS" },
+  { value: "lockout", label: "Otključavanje vozila / gepeka", hint: "Bez oštećenja", code: "CAR_UNLOCK_SAFE", verticalCode: "AUTO_LOCKSMITH" },
+  { value: "towing", label: "Gradski i međugradski šlep", hint: "Putnička, kombi, motocikli", code: "TOW_CITY_INTERCITY", verticalCode: "TOW_RECOVERY" },
+  { value: "mechanic", label: "PK kaiš, creva, auspuh", hint: "Sanacija na terenu", code: "FIELD_BELT_HOSE", verticalCode: "FIELD_AUTO_TECH" },
+  { value: "electrical", label: "OBD2 dijagnostika / Limp Mode", hint: "Dijagnostika i brisanje grešaka", code: "OBD2_DIAG_LIMP", verticalCode: "FIELD_AUTO_TECH" },
 ];
 
-type HomeVerticalTab = "urgent" | "home" | "yard";
+type HomeVerticalTab = "urgent" | "scheduled";
 
 const HOME_VERTICAL_TABS: Array<{
   id: HomeVerticalTab;
@@ -292,18 +300,22 @@ const HOME_VERTICAL_TABS: Array<{
 }> = [
   {
     id: "urgent",
-    label: "Intervencije",
-    codes: ["ROADSIDE", "AUTO_SERVICE", "LOCKSMITH", "PLUMBING", "ELECTRICAL_HOME"],
+    label: "Hitno 24/7",
+    codes: [
+      "ROAD_BATTERY", "ROAD_TIRES", "ROAD_FLUIDS", "AUTO_LOCKSMITH", "FIELD_AUTO_TECH",
+      "TOW_RECOVERY", "PLUMBING_EMERGENCY", "ELECTRICAL_EMERGENCY", "LOCKSMITH_HOME",
+      "HEATING_GAS_EMERGENCY", "AC_EMERGENCY", "AUTO_LOGISTICS", "B2B_EMERGENCY",
+    ],
   },
   {
-    id: "home",
-    label: "Majstori",
-    codes: ["HVAC", "CLEANING", "HANDYMAN", "APPLIANCE", "PAINTING", "CARPENTRY", "GLASS", "TILE", "ROOFING", "DRYWALL", "IT_HOME"],
-  },
-  {
-    id: "yard",
-    label: "Dvorište",
-    codes: ["MOVING", "PEST_CONTROL", "LANDSCAPING", "FENCE"],
+    id: "scheduled",
+    label: "Zakazano",
+    codes: [
+      "APPLIANCE_SERVICE", "PLUMBING_SCHEDULED", "ELECTRICAL_SCHEDULED", "AC_SERVICE_INSTALL",
+      "HANDYMAN", "WINDOWS_DOORS", "BLINDS_SCREENS", "PAINT_DRYWALL", "FLOORS_TILES",
+      "WELDING_FIELD", "AUTO_CARE_FIELD", "IT_NETWORK", "SECURITY_SMART", "MOVING_HELP",
+      "CLEANING_DEEP", "YARD_GARDEN", "PEST_CONTROL", "PET_SERVICES",
+    ],
   },
 ];
 
@@ -345,6 +357,12 @@ function VerticalServiceIcon({ code }: { code: string }) {
   };
   switch (code) {
     case "ROADSIDE":
+    case "ROAD_BATTERY":
+    case "ROAD_TIRES":
+    case "ROAD_FLUIDS":
+    case "TOW_RECOVERY":
+    case "AUTO_LOGISTICS":
+    case "AUTO_CARE_FIELD":
       return (
         <svg {...props}>
           <path d="M4 16.5h16l-1.4-4.2a2 2 0 0 0-1.9-1.3H7.3a2 2 0 0 0-1.9 1.3L4 16.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
@@ -354,6 +372,9 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "LOCKSMITH":
+    case "AUTO_LOCKSMITH":
+    case "LOCKSMITH_HOME":
+    case "SECURITY_SMART":
       return (
         <svg {...props}>
           <rect x="7" y="11" width="10" height="9" rx="2" stroke="currentColor" strokeWidth="1.8" />
@@ -362,6 +383,8 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "PLUMBING":
+    case "PLUMBING_EMERGENCY":
+    case "PLUMBING_SCHEDULED":
       return (
         <svg {...props}>
           <path d="M8 4.5h3.5v4.2H8V4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
@@ -370,12 +393,17 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "ELECTRICAL_HOME":
+    case "ELECTRICAL_EMERGENCY":
+    case "ELECTRICAL_SCHEDULED":
       return (
         <svg {...props}>
           <path d="M11 3.5 6.5 13h4.2L9.8 20.5 17.5 10h-4.3L15.5 3.5H11Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
         </svg>
       );
     case "HVAC":
+    case "AC_EMERGENCY":
+    case "AC_SERVICE_INSTALL":
+    case "HEATING_GAS_EMERGENCY":
       return (
         <svg {...props}>
           <circle cx="12" cy="12" r="3.2" stroke="currentColor" strokeWidth="1.8" />
@@ -383,6 +411,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "CLEANING":
+    case "CLEANING_DEEP":
       return (
         <svg {...props}>
           <path d="M8 20.5h8M9.2 20.5 10.5 9.5h3L14.8 20.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -390,6 +419,8 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "HANDYMAN":
+    case "WELDING_FIELD":
+    case "B2B_EMERGENCY":
       return (
         <svg {...props}>
           <path d="M8.5 14.5 5 18l2.2.8L8 21l3.5-3.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -397,6 +428,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "APPLIANCE":
+    case "APPLIANCE_SERVICE":
       return (
         <svg {...props}>
           <rect x="5" y="3.5" width="14" height="17" rx="2.5" stroke="currentColor" strokeWidth="1.8" />
@@ -405,6 +437,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "PAINTING":
+    case "PAINT_DRYWALL":
       return (
         <svg {...props}>
           <path d="M6 4.5h9.5a2 2 0 0 1 2 2V9H8.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
@@ -412,6 +445,9 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "CARPENTRY":
+    case "WINDOWS_DOORS":
+    case "BLINDS_SCREENS":
+    case "FLOORS_TILES":
       return (
         <svg {...props}>
           <path d="M4.5 16.5 12 4.5l7.5 12H4.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
@@ -419,6 +455,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "MOVING":
+    case "MOVING_HELP":
       return (
         <svg {...props}>
           <rect x="3.5" y="8" width="11" height="8.5" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
@@ -428,6 +465,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "PEST_CONTROL":
+    case "PET_SERVICES":
       return (
         <svg {...props}>
           <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.8" />
@@ -435,6 +473,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "LANDSCAPING":
+    case "YARD_GARDEN":
       return (
         <svg {...props}>
           <path d="M12 20.5V10.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
@@ -443,6 +482,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "IT_HOME":
+    case "IT_NETWORK":
       return (
         <svg {...props}>
           <rect x="3.5" y="5" width="17" height="11.5" rx="2" stroke="currentColor" strokeWidth="1.8" />
@@ -450,6 +490,7 @@ function VerticalServiceIcon({ code }: { code: string }) {
         </svg>
       );
     case "AUTO_SERVICE":
+    case "FIELD_AUTO_TECH":
       return (
         <svg {...props}>
           <path d="M7 16.5h10M8.5 16.5l1-4.5h5l1 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
@@ -1351,7 +1392,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const ungroupedVerticals = filteredVerticals.filter((item) =>
     !HOME_VERTICAL_TABS.some((tab) => tab.codes.includes(item.code))
   );
-  const visibleTabVerticals = [...tabVerticals, ...(homeVerticalTab === "home" ? ungroupedVerticals : [])];
+  const visibleTabVerticals = [...tabVerticals, ...(homeVerticalTab === "scheduled" ? ungroupedVerticals : [])];
   const showVerticalSearchResults = homeSearch.trim().length > 0;
   const profileJobOptions = jobsForVerticals(
     catalogJobs,
@@ -1589,8 +1630,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
   useEffect(() => {
     const socket = API_URL
-      ? io(API_URL, { transports: ["websocket", "polling"] })
-      : io({ transports: ["websocket", "polling"] });
+      ? io(API_URL, { transports: ["websocket", "polling"], withCredentials: true })
+      : io({ transports: ["websocket", "polling"], withCredentials: true });
     socketRef.current = socket;
 
     socket.on("request.accepted", (payload: {
@@ -1781,10 +1822,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         const data = await res.json() as {
           latitude: number;
           longitude: number;
+          heading?: number;
           etaMinutes: number;
           distanceKm?: number;
           status: string;
-          updatedAt?: string;
+          updatedAt?: string | null;
         };
         if (data.status === "COMPLETED") {
           setScreen("complete");
@@ -1792,22 +1834,27 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           return;
         }
         setTracking((prev) => {
+          const heading = data.heading ?? prev?.heading;
+          const updatedAt = data.updatedAt ?? prev?.updatedAt;
           if (
             prev
             && prev.latitude === data.latitude
             && prev.longitude === data.longitude
             && prev.status === data.status
             && prev.etaMinutes === data.etaMinutes
+            && prev.heading === heading
+            && prev.updatedAt === updatedAt
           ) {
             return prev;
           }
           return {
             latitude: data.latitude,
             longitude: data.longitude,
+            heading,
             etaMinutes: data.etaMinutes,
             distanceKm: data.distanceKm,
             status: data.status,
-            updatedAt: data.updatedAt ?? new Date().toISOString(),
+            updatedAt: updatedAt ?? undefined,
           };
         });
       } catch {
@@ -1842,13 +1889,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     if (!activeJob || !navigator.geolocation) return;
 
     const publishLocation = (coords: GeolocationCoordinates) => {
-      const payload = {
+      const heading =
+        typeof coords.heading === "number" && Number.isFinite(coords.heading)
+          ? coords.heading
+          : undefined;
+      socketRef.current?.emit("tracking.location", {
         requestId: activeJob.id,
         latitude: coords.latitude,
         longitude: coords.longitude,
-        heading: coords.heading ?? undefined,
-      };
-      socketRef.current?.emit("tracking.location", payload);
+        heading,
+      });
       void fetch(`${API_URL}/api/v1/providers/${helperProfile.id}/location`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1856,6 +1906,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         body: JSON.stringify({
           latitude: coords.latitude,
           longitude: coords.longitude,
+          heading,
         }),
       }).catch(() => undefined);
     };

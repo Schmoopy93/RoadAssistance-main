@@ -49,7 +49,9 @@ function corsOrigin(
   callback(null, isAllowedOrigin(origin));
 }
 
-export const io = new Server(httpServer, { cors: { origin: corsOrigin } });
+export const io = new Server(httpServer, {
+  cors: { origin: corsOrigin, credentials: true },
+});
 
 const corsOptions: CorsOptions = {
   origin: corsOrigin,

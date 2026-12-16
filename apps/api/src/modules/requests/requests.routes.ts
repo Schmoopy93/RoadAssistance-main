@@ -33,6 +33,7 @@ import {
   type AssistanceRequestStatus,
 } from "../../domain/request-state-machine.js";
 import { etaFromDistanceKm, haversineKm, roundKm } from "../../domain/geo.js";
+import { getProviderLocationMeta } from "../../domain/provider-location-meta.js";
 import * as wallet from "../../domain/wallet.service.js";
 import { acceptSchema, completionSchema, ratingSchema, requestSchema } from "../schemas.js";
 import {
@@ -832,13 +833,15 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       Number(record.longitude)
     );
     const etaMinutes = etaFromDistanceKm(distanceKm, record.status);
+    const meta = getProviderLocationMeta(provider.id);
     return res.json({
       latitude: provider.latitude,
       longitude: provider.longitude,
+      heading: meta?.heading,
       distanceKm: roundKm(distanceKm),
       etaMinutes,
       status: record.status,
-      updatedAt: new Date().toISOString(),
+      updatedAt: meta?.updatedAt?.toISOString() ?? null,
     });
   });
 

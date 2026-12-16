@@ -90,9 +90,21 @@ export function resolveJobTypeCode(category: string): string {
   return resolveInterventionCode(category);
 }
 
+const P2P_ROADSIDE_VERTICALS = new Set([
+  "ROADSIDE",
+  "ROAD_BATTERY",
+  "ROAD_TIRES",
+  "ROAD_FLUIDS",
+  "AUTO_LOCKSMITH",
+  "FIELD_AUTO_TECH",
+  "TOW_RECOVERY",
+  "AUTO_LOGISTICS",
+  "AUTO_CARE_FIELD",
+]);
+
 export function inferProviderTypeFromJobs(jobCodes: string[]): ProviderTypeCode {
   const verticals = verticalCodesForJobCodes(jobCodes);
-  if (verticals.some((code) => code !== "ROADSIDE")) {
+  if (verticals.some((code) => !P2P_ROADSIDE_VERTICALS.has(code))) {
     return "PROFESSIONAL";
   }
   for (const code of jobCodes) {
@@ -102,7 +114,7 @@ export function inferProviderTypeFromJobs(jobCodes: string[]): ProviderTypeCode 
         return "PROFESSIONAL";
       }
     } catch {
-      // Non-legacy catalog codes without tier rules default to professional outside roadside P2P set.
+      // Non-legacy catalog codes without tier rules stay P2P when vertical is roadside-like.
     }
   }
   return "ROADSIDE_HELPER";

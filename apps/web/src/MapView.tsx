@@ -17,7 +17,7 @@ const userIcon = L.divIcon({
 });
 
 function makeProviderIcon(heading?: number) {
-  const rotation = heading != null ? `transform:rotate(${heading}deg);` : "";
+  const rotation = heading != null && Number.isFinite(heading) ? `transform:rotate(${heading}deg);` : "";
   return L.divIcon({
     className: "map-marker map-marker--provider",
     html: `<div class="map-marker__pin" style="${rotation}"><span></span></div>`,
@@ -53,6 +53,8 @@ export default function MapView({
   const routeLineRef = useRef<L.Polyline | null>(null);
   const animFrameRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const prevProviderPos = useRef<{ lat: number; lng: number } | null>(null);
+  const hasFittedRef = useRef(false);
+  const userMovedMapRef = useRef(false);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -76,12 +78,20 @@ export default function MapView({
 
     mapRef.current = map;
 
+    const markUserMove = () => {
+      userMovedMapRef.current = true;
+    };
+    map.on("dragstart", markUserMove);
+    map.on("zoomstart", markUserMove);
+
     const onResize = () => map.invalidateSize();
     window.addEventListener("resize", onResize);
     requestAnimationFrame(() => map.invalidateSize());
 
     return () => {
       window.removeEventListener("resize", onResize);
+      map.off("dragstart", markUserMove);
+      map.off("zoomstart", markUserMove);
       if (animFrameRef.current) clearInterval(animFrameRef.current);
       map.remove();
       mapRef.current = null;
@@ -98,6 +108,13 @@ export default function MapView({
         .addTo(mapRef.current)
         .bindPopup("Vaša lokacija");
     }
+
+    if (routeLineRef.current && prevProviderPos.current) {
+      routeLineRef.current.setLatLngs([
+        [prevProviderPos.current.lat, prevProviderPos.current.lng],
+        latlng,
+      ]);
+    }
   }, [userLat, userLng]);
 
   useEffect(() => {
@@ -110,11 +127,25 @@ export default function MapView({
 
     if (animFrameRef.current) clearInterval(animFrameRef.current);
 
+    const applyRoute = (lat: number, lng: number) => {
+      if (routeLineRef.current) {
+        routeLineRef.current.setLatLngs([[lat, lng], userLatLng]);
+      } else {
+        routeLineRef.current = L.polyline([[lat, lng], userLatLng], {
+          color: "#4f8ef7",
+          weight: 3,
+          dashArray: "8 6",
+          opacity: 0.85,
+        }).addTo(map);
+      }
+    };
+
     if (!providerMarkerRef.current) {
       providerMarkerRef.current = L.marker([targetLat, targetLng], { icon: makeProviderIcon(providerHeading) })
         .addTo(map)
         .bindPopup(etaMinutes != null ? `Majstor · ETA ${etaMinutes} min` : "Majstor");
       prevProviderPos.current = { lat: targetLat, lng: targetLng };
+      applyRoute(targetLat, targetLng);
     } else {
       const from = prevProviderPos.current ?? { lat: targetLat, lng: targetLng };
       let step = 0;
@@ -125,6 +156,7 @@ export default function MapView({
         const lat = from.lat + (targetLat - from.lat) * t;
         const lng = from.lng + (targetLng - from.lng) * t;
         providerMarkerRef.current?.setLatLng([lat, lng]);
+        applyRoute(lat, lng);
 
         if (step >= ANIMATION_STEPS) {
           if (animFrameRef.current) clearInterval(animFrameRef.current);
@@ -138,19 +170,11 @@ export default function MapView({
       etaMinutes != null ? `Majstor · ETA ${etaMinutes} min` : "Majstor"
     );
 
-    if (routeLineRef.current) {
-      routeLineRef.current.setLatLngs([[targetLat, targetLng], userLatLng]);
-    } else {
-      routeLineRef.current = L.polyline([[targetLat, targetLng], userLatLng], {
-        color: "#4f8ef7",
-        weight: 3,
-        dashArray: "8 6",
-        opacity: 0.85,
-      }).addTo(map);
+    if (!hasFittedRef.current || !userMovedMapRef.current) {
+      const bounds = L.latLngBounds([[targetLat, targetLng], userLatLng]);
+      map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
+      hasFittedRef.current = true;
     }
-
-    const bounds = L.latLngBounds([[targetLat, targetLng], userLatLng]);
-    map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
     requestAnimationFrame(() => map.invalidateSize());
   }, [providerLat, providerLng, providerHeading, etaMinutes, userLat, userLng]);
 

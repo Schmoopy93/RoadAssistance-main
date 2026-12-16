@@ -117,6 +117,15 @@ const LEGACY_MAP: Record<string, InterventionCode> = {
   mechanic: "MECHANIC",
   accident: "ACCIDENT",
   electrical: "ELECTRICAL",
+  // Novi katalog (2026) → postojeće tarife
+  battery_jump_cables: "JUMP_START",
+  tire_spare_swap: "TIRE_ASSIST",
+  tire_mobile_vulcanizer: "TIRE_ASSIST",
+  fuel_deliver_site: "FUEL_DELIVERY",
+  car_unlock_safe: "LOCKOUT",
+  tow_city_intercity: "TOW_OTHER",
+  field_belt_hose: "MECHANIC",
+  obd2_diag_limp: "ELECTRICAL",
 };
 
 export function resolveInterventionCode(category: string): InterventionCode {

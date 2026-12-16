@@ -43,6 +43,7 @@ import {
   setProviderSessionCookie,
 } from "../../http/session-auth.js";
 import { config } from "../../config/env.js";
+import { setProviderLocationMeta } from "../../domain/provider-location-meta.js";
 
 async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeof getStore>>["findProviderById"]>>) {
   if (!provider) return null;
@@ -690,6 +691,11 @@ export function registerProviderRoutes(router: Router): void {
   router.post("/api/v1/providers/:id/location", async (req: Request, res: Response) => {
     const lat = Number(req.body?.latitude);
     const lng = Number(req.body?.longitude);
+    const headingRaw = req.body?.heading;
+    const heading =
+      headingRaw === undefined || headingRaw === null
+        ? undefined
+        : Number(headingRaw);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
       return res.status(400).json({ error: "latitude and longitude are required" });
     }
@@ -700,6 +706,9 @@ export function registerProviderRoutes(router: Router): void {
       const updated = await store.updateProvider(sessionProvider.id, {
         latitude: lat,
         longitude: lng,
+      });
+      setProviderLocationMeta(sessionProvider.id, {
+        heading: Number.isFinite(heading) ? heading : undefined,
       });
       return res.json(await toFleetJson(updated));
     } catch (error) {

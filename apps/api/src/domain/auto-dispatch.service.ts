@@ -135,27 +135,21 @@ export async function dispatchNearestProvider(
     io.to(`request:${requestId}`).emit("request.en_route", { requestId });
   }, 1_000);
 
-  let tick = 0;
-  const interval = setInterval(async () => {
-    tick += 1;
-    const current = await store.findRequestById(requestId);
-    if (!current || isTerminal(current.status as AssistanceRequestStatus)) {
-      clearInterval(interval);
-      return;
-    }
-    io.to(`request:${requestId}`).emit("tracking.location", {
-      requestId,
-      providerLocation: {
-        latitude: provider.latitude + (Math.random() - 0.5) * 0.008 * tick,
-        longitude: provider.longitude + (Math.random() - 0.5) * 0.008 * tick,
-      },
-      providerName: provider.name,
-      etaMinutes: Math.max(1, record.etaMinutes - tick * 2),
-      status: current.status,
-      updatedAt: new Date().toISOString(),
-    });
-    if (tick >= 12) clearInterval(interval);
-  }, 4_000);
+  io.to(`request:${requestId}`).emit("tracking.location", {
+    requestId,
+    providerLocation: {
+      latitude: provider.latitude,
+      longitude: provider.longitude,
+    },
+    providerName: provider.name,
+    distanceKm: distanceKm(provider, {
+      latitude: Number(record.latitude),
+      longitude: Number(record.longitude),
+    }),
+    etaMinutes: record.etaMinutes,
+    status: assigned.status,
+    updatedAt: new Date().toISOString(),
+  });
 
   return assigned;
 }

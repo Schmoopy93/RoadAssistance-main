@@ -19,7 +19,7 @@ const providers = [
     phone: "+381601112223",
     name: "Marko Pomoć",
     type: "ROADSIDE_HELPER" as const,
-    skills: ["JUMP_START", "TIRE_ASSIST", "FUEL_DELIVERY", "LOCKOUT"],
+    skills: ["BATTERY_JUMP_CABLES", "TIRE_SPARE_SWAP", "FUEL_DELIVER_SITE", "CAR_UNLOCK_SAFE"],
     latitude: 44.8176,
     longitude: 20.4633,
     serviceRadiusKm: 15,
@@ -30,7 +30,7 @@ const providers = [
     phone: "+381601112224",
     name: "AutoMaster Beograd",
     type: "PROFESSIONAL" as const,
-    skills: ["TOW_OTHER", "MECHANIC", "ACCIDENT", "ELECTRICAL", "LOCKOUT"],
+    skills: ["TOW_CITY_INTERCITY", "FIELD_BELT_HOSE", "OBD2_DIAG_LIMP", "CAR_UNLOCK_SAFE", "TOW_WRECK_WINCH"],
     latitude: 44.8125,
     longitude: 20.4759,
     serviceRadiusKm: 25,
@@ -44,7 +44,7 @@ const services = [
     name: "Zamena gume",
     description: "Zamena ili krpljenje gume na licu mesta.",
     priceRsd: 1800,
-    jobTypeCode: "TIRE_ASSIST",
+    jobTypeCode: "TIRE_SPARE_SWAP",
   },
   {
     id: "00000000-0000-4000-8000-000000000032",
@@ -52,7 +52,7 @@ const services = [
     name: "Paljenje akumulatora",
     description: "Paljenje vozila na kablove i osnovna provera.",
     priceRsd: 1500,
-    jobTypeCode: "JUMP_START",
+    jobTypeCode: "BATTERY_JUMP_CABLES",
   },
   {
     id: "00000000-0000-4000-8000-000000000033",
@@ -60,7 +60,7 @@ const services = [
     name: "Mehaničar na terenu",
     description: "Dijagnostika i manja popravka na licu mesta.",
     priceRsd: 3500,
-    jobTypeCode: "MECHANIC",
+    jobTypeCode: "FIELD_BELT_HOSE",
   },
   {
     id: "00000000-0000-4000-8000-000000000034",
@@ -68,7 +68,7 @@ const services = [
     name: "Električni kvar",
     description: "Dijagnostika i otklanjanje električnih kvarova.",
     priceRsd: 4200,
-    jobTypeCode: "ELECTRICAL",
+    jobTypeCode: "OBD2_DIAG_LIMP",
   },
 ];
 
