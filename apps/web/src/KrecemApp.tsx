@@ -111,12 +111,12 @@ const ROUTE_SEO: Record<string, {
     keywords: "prijava majstora, registracija majstora, posao za majstore Srbija, Krećem nalog",
   },
   dashboard: {
-    title: "Radni prostor — Krećem",
-    description: "Radni prostor majstora: zahtevi, usluge, profil i novčanik.",
+    title: "Pregled poslova — Krećem",
+    description: "Novi oglasi klijenata: fotografije, opis, prihvatanje ili korekcija cene.",
   },
   requests: {
-    title: "Zahtevi — Krećem",
-    description: "Pregled i upravljanje zahtevima majstora na Krećem.",
+    title: "Moji zahtevi — Krećem",
+    description: "Poslovi koje ste prihvatili — status, poziv klijentu i završetak.",
   },
   calendar: {
     title: "Kalendar — Krećem",
@@ -622,6 +622,17 @@ function phoneFieldError(raw: string): string | null {
   return null;
 }
 
+/** Prikaz tipa 06x xxx xxxx / +381 6x xxx xxxx za navbar. */
+function formatDisplayPhone(raw: string): string {
+  const digits = raw.replace(/\D/g, "");
+  let local = digits;
+  if (local.startsWith("381")) local = `0${local.slice(3)}`;
+  if (local.length === 9 || local.length === 10) {
+    return `${local.slice(0, 3)} ${local.slice(3, 6)} ${local.slice(6)}`.trim();
+  }
+  return raw.trim();
+}
+
 function passwordFieldError(raw: string): string | null {
   if (!raw) return "Unesite lozinku.";
   if (raw.length < 8) return "Lozinka mora imati najmanje 8 karaktera.";
@@ -707,6 +718,8 @@ interface HelperRequest {
   latitude: number;
   longitude: number;
   scheduledAt?: string | null;
+  proposedQuoteStatus?: "NONE" | "PENDING" | "ACCEPTED" | "DECLINED";
+  proposedQuoteAmount?: number | null;
   createdAt: string;
 }
 
@@ -875,8 +888,20 @@ interface OpenRequest {
   longitude: number;
   scheduledAt?: string | null;
   intakePhotoCount?: number;
+  intakePhotos?: string[];
   intakeAnswers?: Record<string, string> | null;
+  proposedQuoteStatus?: "NONE" | "PENDING" | "ACCEPTED" | "DECLINED";
+  proposedQuoteAmount?: number | null;
   createdAt?: string;
+}
+
+function intakeOfferBlurb(answers?: Record<string, string> | null): string {
+  if (!answers) return "";
+  return Object.values(answers)
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .slice(0, 2)
+    .join(" · ");
 }
 
 interface IntakeQuestion {
@@ -1063,11 +1088,27 @@ function playNotifyBeep() {
 
 function showBrowserNewRequestNotification(title: string, body: string) {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const options: NotificationOptions = {
+    body,
+    tag: "krecem-new-request",
+    icon: "/apple-touch-icon.png",
+    badge: "/apple-touch-icon.png",
+    data: { url: "/dashboard" },
+  };
   try {
-    const notification = new Notification(title, {
-      body,
-      tag: "krecem-new-request",
-    });
+    if (navigator.serviceWorker?.controller) {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.showNotification(title, options))
+        .catch(() => {
+          const notification = new Notification(title, options);
+          notification.onclick = () => {
+            window.focus();
+            notification.close();
+          };
+        });
+      return;
+    }
+    const notification = new Notification(title, options);
     notification.onclick = () => {
       window.focus();
       notification.close();
@@ -1084,6 +1125,61 @@ async function ensureNotificationPermission() {
     await Notification.requestPermission();
   } catch {
     // Ignore permission prompt failures.
+  }
+}
+
+async function registerAppServiceWorker() {
+  if (!("serviceWorker" in navigator)) return null;
+  try {
+    return await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+  } catch {
+    return null;
+  }
+}
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    output[i] = raw.charCodeAt(i);
+  }
+  return output;
+}
+
+async function registerHelperPushSubscription() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+  if (typeof Notification === "undefined") return;
+  try {
+    if (Notification.permission === "default") {
+      await Notification.requestPermission();
+    }
+    if (Notification.permission !== "granted") return;
+    const registration = await navigator.serviceWorker.ready;
+    const vapidKey = (import.meta.env.VITE_VAPID_PUBLIC_KEY as string | undefined)?.trim();
+    const existing = await registration.pushManager.getSubscription();
+    const subscription = existing
+      ?? (vapidKey
+        ? await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidKey),
+          })
+        : null);
+    if (!subscription) return;
+    const json = subscription.toJSON();
+    if (!json.endpoint) return;
+    await fetch(`${API_URL}/api/v1/providers/me/push-subscription`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        endpoint: json.endpoint,
+        keys: json.keys,
+      }),
+    });
+  } catch {
+    // Push subscribe je opciono — inbox/zvuk i dalje rade.
   }
 }
 
@@ -1441,7 +1537,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     reason: string;
     status: "PENDING" | "ACCEPTED" | "DECLINED";
   } | null>(null);
+  const [providerViewed, setProviderViewed] = useState(false);
   const [contactPhone, setContactPhone] = useState<string | null>(null);
+  const [expandedInboxId, setExpandedInboxId] = useState<string | null>(null);
+  const viewedRequestIdsRef = useRef<Set<string>>(new Set());
+  const [helperCustomerPhones, setHelperCustomerPhones] = useState<Record<string, string>>({});
   const [subscriptionPlan, setSubscriptionPlan] = useState<"FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER">("FREE_CREDITS");
   const [proposeAmount, setProposeAmount] = useState<number | "">("");
   const [proposeReason, setProposeReason] = useState("");
@@ -1486,6 +1586,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [route]);
+
+  useEffect(() => {
+    void refreshCustomerSession();
+    void registerAppServiceWorker();
+  }, []);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
@@ -1997,13 +2102,40 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       toast.error("Trenutno nema dostupnih majstora za ovaj kvar.");
     });
 
+    socket.on("request.viewed", (payload: {
+      requestId: string;
+      providerName?: string;
+      viewedAt?: string;
+    }) => {
+      if (payload.requestId !== requestIdRef.current) return;
+      setProviderViewed(true);
+      toast.info(
+        payload.providerName
+          ? `${payload.providerName} je pregledao zahtev.`
+          : "Majstor je pregledao zahtev."
+      );
+    });
+
     socket.on("request.quote_revision", (payload: {
       requestId: string;
       proposedAmount?: number;
       reason?: string;
       status: "PENDING" | "ACCEPTED" | "DECLINED";
       quoteAmount?: number;
+      matching?: boolean;
     }) => {
+      if (helperProfileRef.current) {
+        if (payload.status === "PENDING") {
+          setHelperCustomerPhones((prev) => {
+            if (!prev[payload.requestId]) return prev;
+            const next = { ...prev };
+            delete next[payload.requestId];
+            return next;
+          });
+        }
+        void refreshHelperRequests();
+        void refreshOpenRequests();
+      }
       if (payload.requestId !== requestIdRef.current) return;
       if (payload.status === "PENDING" && payload.proposedAmount != null) {
         setQuoteProposal({
@@ -2011,18 +2143,20 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           reason: payload.reason ?? "",
           status: "PENDING",
         });
-        toast.info("Majstor je predložio doplatu — potvrdite pre nastavka.");
+        setContactPhone(null);
+        setProviderViewed(true);
+        toast.info("Majstor je predložio korekciju cene — potvrdite da biste nastavili.");
         return;
       }
       if (payload.status === "ACCEPTED" && payload.quoteAmount != null) {
         setCompletedAmount(payload.quoteAmount);
         setQuoteProposal(null);
-        toast.success("Doplata je potvrđena.");
+        toast.success("Korekcija prihvaćena — majstor je dodeljen.");
         return;
       }
       if (payload.status === "DECLINED") {
-        setQuoteProposal((current) => current ? { ...current, status: "DECLINED" } : null);
-        toast.error("Doplata je odbijena.");
+        setQuoteProposal(null);
+        toast.info("Korekcija odbijena — čekamo prihvatanje ili novi predlog.");
       }
     });
 
@@ -2216,19 +2350,69 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       setContactPhone(null);
       return;
     }
+    if (quoteProposal?.status === "PENDING") {
+      setContactPhone(null);
+      return;
+    }
     void (async () => {
       try {
         const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/contacts`, {
           credentials: "include",
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          setContactPhone(null);
+          return;
+        }
         const data = await res.json() as { providerPhone?: string | null };
         setContactPhone(data.providerPhone ?? null);
       } catch {
         setContactPhone(null);
       }
     })();
-  }, [requestId, screen, bookingConfirmed]);
+  }, [requestId, screen, bookingConfirmed, quoteProposal?.status]);
+
+  useEffect(() => {
+    if (mode !== "helper" || !helperProfile || helperRequests.length === 0) return;
+    const unlocked = helperRequests.filter((item) =>
+      ["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(item.status)
+      && item.proposedQuoteStatus !== "PENDING"
+    );
+    const pendingIds = helperRequests
+      .filter((item) => item.proposedQuoteStatus === "PENDING")
+      .map((item) => item.id);
+    if (pendingIds.length > 0) {
+      setHelperCustomerPhones((prev) => {
+        const next = { ...prev };
+        for (const id of pendingIds) delete next[id];
+        return next;
+      });
+    }
+    if (unlocked.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      const next: Record<string, string> = {};
+      await Promise.all(
+        unlocked.map(async (item) => {
+          try {
+            const res = await fetch(`${API_URL}/api/v1/requests/${item.id}/contacts`, {
+              credentials: "include",
+            });
+            if (!res.ok) return;
+            const data = await res.json() as { customerPhone?: string | null };
+            if (data.customerPhone) next[item.id] = data.customerPhone;
+          } catch {
+            // Ignore contact lookup failures.
+          }
+        })
+      );
+      if (!cancelled && Object.keys(next).length > 0) {
+        setHelperCustomerPhones((prev) => ({ ...prev, ...next }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, helperProfile?.id, helperRequests]);
 
   useEffect(() => {
     if (mode !== "helper" || !helperProfile) return;
@@ -2303,6 +2487,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   function applyBookingConfirmation(snapshot: RequestSnapshot) {
     if (!snapshot.provider) return;
     const slot = snapshot.scheduledAt ?? bookedScheduledAt;
+    setQuoteProposal(null);
+    setProviderViewed(true);
     requestFlowModeRef.current = "scheduled";
     setRequestFlowMode("scheduled");
     setBookingConfirmed(true);
@@ -2340,6 +2526,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       ? etaFromDistanceKm(distanceKm, snapshot.status)
       : snapshot.etaMinutes;
 
+    setQuoteProposal(null);
+    setProviderViewed(true);
     requestFlowModeRef.current = "urgent";
     setRequestFlowMode("urgent");
     setBookingConfirmed(false);
@@ -2402,6 +2590,20 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
   }
 
+  async function logoutCustomer() {
+    await fetch(`${API_URL}/api/v1/auth/session`, {
+      method: "DELETE",
+      credentials: "include",
+    }).catch(() => undefined);
+    setCustomerUser(null);
+    setCustomerPhone("");
+    setCustomerOtpCode("");
+    setCustomerOtpStep("phone");
+    setPendingSendAfterAuth(false);
+    setCustomerOtpOpen(false);
+    toast.success("Odjavljeni ste.");
+  }
+
   async function sendCustomerOtp() {
     setCustomerOtpBusy(true);
     try {
@@ -2414,9 +2616,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       if (!res.ok) throw new Error(await readError(res));
       const data = await res.json() as { debugCode?: string };
       setCustomerOtpStep("code");
-      if (data.debugCode) {
+      if (import.meta.env.DEV && data.debugCode) {
         setCustomerOtpCode(data.debugCode);
-        toast.success(`Demo SMS kod: ${data.debugCode}`);
+        toast.success(`Dev SMS kod: ${data.debugCode}`);
       } else {
         toast.success("Kod je poslat SMS-om.");
       }
@@ -2461,6 +2663,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       const data = await res.json() as RequestSnapshot & {
         quoteAmount?: number;
         category?: string;
+        providerViewedAt?: string | null;
         proposedQuoteAmount?: number | null;
         proposedQuoteReason?: string | null;
         proposedQuoteStatus?: "NONE" | "PENDING" | "ACCEPTED" | "DECLINED";
@@ -2472,6 +2675,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         setRequestFlowMode("scheduled");
       }
       if (typeof data.quoteAmount === "number") setCompletedAmount(data.quoteAmount);
+      if (data.providerViewedAt) setProviderViewed(true);
       if (data.proposedQuoteStatus === "PENDING" && data.proposedQuoteAmount != null) {
         setQuoteProposal({
           amount: data.proposedQuoteAmount,
@@ -2521,6 +2725,25 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
   }
 
+  async function markInboxRequestViewed(requestItemId: string) {
+    if (viewedRequestIdsRef.current.has(requestItemId)) return;
+    viewedRequestIdsRef.current.add(requestItemId);
+    try {
+      const res = await fetch(`${API_URL}/api/v1/requests/${requestItemId}/view`, {
+        method: "POST",
+        credentials: "include",
+      });
+      if (!res.ok) viewedRequestIdsRef.current.delete(requestItemId);
+    } catch {
+      viewedRequestIdsRef.current.delete(requestItemId);
+    }
+  }
+
+  function openInboxRequest(requestItemId: string) {
+    setExpandedInboxId(requestItemId);
+    void markInboxRequestViewed(requestItemId);
+  }
+
   async function refreshProviderCatalog(forCategory?: string) {
     try {
       const query = forCategory ? `?category=${encodeURIComponent(forCategory)}` : "";
@@ -2547,6 +2770,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     setRatingPersisted(false);
     setCompletedAmount(0);
     setWaitSeconds(0);
+    setProviderViewed(false);
+    setQuoteProposal(null);
+    setContactPhone(null);
     setBookedServiceName("");
     setSelectedProviderService(null);
     setSelectedSlot(null);
@@ -2730,6 +2956,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       setScreen("home");
       return;
     }
+    if (screen === "tracking" && ["EN_ROUTE", "ON_SITE"].includes(tracking?.status ?? "")) {
+      toast.error("Otkaz više nije moguć — majstor je već krenuo.");
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/cancel`, {
@@ -2894,6 +3124,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         refreshWallet(profile.id),
         refreshSubscription(),
       ]);
+      if (profile.workStatus === "ONLINE_AVAILABLE") {
+        void ensureNotificationPermission();
+        void registerHelperPushSubscription();
+      }
       if (route === "home") {
         navigate(profile.acceptedCategories.length === 0 ? "/dashboard/profile" : "/dashboard", { replace: true });
         return;
@@ -3302,6 +3536,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         refreshProviderServices(),
         refreshWallet(data.provider.id),
       ]);
+      if (data.provider.workStatus === "ONLINE_AVAILABLE") {
+        void ensureNotificationPermission();
+        void registerHelperPushSubscription();
+      }
       toast.success("Uspešna prijava.");
       navigate(data.provider.acceptedCategories?.length ? "/dashboard" : "/dashboard/profile");
     } catch (e) {
@@ -3410,26 +3648,40 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         body: JSON.stringify({ decision }),
       });
       if (!res.ok) throw new Error(await readError(res));
-      const data = await res.json() as { quoteAmount?: number };
+      const data = await res.json() as {
+        quoteAmount?: number;
+        status?: string;
+        completionPin?: string | null;
+      };
       if (decision === "accept" && typeof data.quoteAmount === "number") {
         setCompletedAmount(data.quoteAmount);
         setQuoteProposal(null);
-        toast.success("Doplata potvrđena.");
+        toast.success("Korekcija prihvaćena.");
       } else {
         setQuoteProposal(null);
-        toast.success("Doplata odbijena. Ostaje dogovoreni osnovni iznos.");
+        toast.success("Korekcija odbijena. Čekamo prihvatanje ili novi predlog.");
       }
+      // request.accepted socket prebacuje ekran posle potvrde korekcije
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Odluka o doplate nije sačuvana.");
+      toast.error(e instanceof Error ? e.message : "Odluka o korekciji nije sačuvana.");
     } finally {
       setLoading(false);
     }
   }
 
-  async function proposeQuoteRevision(requestItemId: string) {
-    const amount = typeof proposeAmount === "number" ? proposeAmount : Number(proposeAmount);
-    if (!Number.isFinite(amount) || amount <= 0 || !proposeReason.trim()) {
-      toast.error("Unesite novi iznos i razlog doplate.");
+  async function proposeQuoteRevision(requestItemId: string, currentAmount?: number) {
+    const amount = typeof proposeAmount === "number" ? proposeAmount : Number(String(proposeAmount).replace(",", "."));
+    const reason = proposeReason.trim();
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.error("Unesite novi iznos.");
+      return;
+    }
+    if (currentAmount != null && amount <= currentAmount) {
+      toast.error(`Novi iznos mora biti veći od ${currentAmount.toLocaleString(APP_LOCALE)} RSD.`);
+      return;
+    }
+    if (!reason) {
+      toast.error("Unesite razlog korekcije.");
       return;
     }
     setHelperBusyId(requestItemId);
@@ -3438,14 +3690,21 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         method: "POST",
         headers: { "content-type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ proposedAmount: amount, reason: proposeReason.trim() }),
+        body: JSON.stringify({ proposedAmount: amount, reason }),
       });
       if (!res.ok) throw new Error(await readError(res));
       setProposeAmount("");
       setProposeReason("");
-      toast.success("Predlog doplate je poslat klijentu na potvrdu.");
+      setHelperCustomerPhones((prev) => {
+        const next = { ...prev };
+        delete next[requestItemId];
+        return next;
+      });
+      await refreshHelperRequests();
+      await refreshOpenRequests();
+      toast.success("Korekcija poslata klijentu. Kontakt se otključava posle potvrde.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Slanje doplate nije uspelo.");
+      toast.error(e instanceof Error ? e.message : "Slanje korekcije nije uspelo.");
     } finally {
       setHelperBusyId(null);
     }
@@ -3612,6 +3871,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     if (next === "ONLINE_AVAILABLE") {
       finishOnboarding();
       void ensureNotificationPermission();
+      void registerHelperPushSubscription();
       void refreshOpenRequests();
     }
     toast.success(next === "ONLINE_AVAILABLE" ? "Sada ste dostupni za nove zahteve." : "Status: nedostupan.");
@@ -3864,9 +4124,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     setMobileNavOpen(false);
   }
 
-  const homeNavLabel = requestId && route === "home" && screen !== "home" ? "Moj zahtev" : "Početna";
+  const hasActiveCustomerRequest = Boolean(requestId && route === "home" && screen !== "home");
+  const homeNavLabel = hasActiveCustomerRequest ? "Moj zahtev" : "Početna";
   const masterNavActive = route === "login" || (loggedInAsMaster && route !== "about" && route !== "cookies");
   const masterNavLabel = helperProfile ? "Radni prostor" : "Za majstore";
+  const showCustomerSession = Boolean(customerUser && !loggedInAsMaster);
 
   return (
     <div className={`app app--${mode}${mobileNavOpen ? " app--nav-open" : ""}`}>
@@ -3906,6 +4168,24 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           </div>
 
           <div className="topbar__end">
+            {showCustomerSession && customerUser && (
+              <div className="topbar-session">
+                <div className="topbar-session__chip" title={`Prijavljeni: ${customerUser.phone}`}>
+                  <span className="topbar-session__dot" aria-hidden="true" />
+                  <span className="topbar-session__meta">
+                    <em>Prijavljeni</em>
+                    <strong className="topbar-session__phone">{formatDisplayPhone(customerUser.phone)}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="topbar-logout topbar-logout--customer"
+                  onClick={() => void logoutCustomer()}
+                >
+                  Odjava
+                </button>
+              </div>
+            )}
             {loggedInAsMaster && (
               <button
                 type="button"
@@ -3963,6 +4243,27 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             >
               {masterNavLabel}
             </button>
+            {showCustomerSession && customerUser && (
+              <div className="top-nav-drawer__session">
+                <div className="topbar-session__chip topbar-session__chip--drawer">
+                  <span className="topbar-session__dot" aria-hidden="true" />
+                  <span className="topbar-session__meta">
+                    <em>Prijavljeni</em>
+                    <strong className="topbar-session__phone">{formatDisplayPhone(customerUser.phone)}</strong>
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm"
+                  onClick={() => {
+                    closeMobileNav();
+                    void logoutCustomer();
+                  }}
+                >
+                  Odjava
+                </button>
+              </div>
+            )}
             <div className="top-nav-drawer__trust">
               <span className="trust-dot" />
               Dostupno 24/7
@@ -4468,22 +4769,28 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             )}
 
             <div className="intake-block">
-              <span className="form-kicker">Pre polaska</span>
-              <p className="note">Fotografija kvara i kratka pitanja pomažu majstoru da ne izlazi naslepo.</p>
+              <span className="form-kicker">Pre polaska · obavezno</span>
+              <p className="note">
+                Dodajte fotografiju kvara i odgovorite na pitanja — majstor ide spremniji, manje iznenađenja na terenu.
+              </p>
               {intakeQuestions.map((question) => (
                 <label className="field" key={question.id}>
-                  <span>{question.label}{question.required === false ? "" : " *"}</span>
+                  <span>
+                    {question.label}
+                    {question.required === false ? "" : <em> (obavezno)</em>}
+                  </span>
                   <input
                     value={intakeAnswers[question.id] ?? ""}
                     onChange={(event) =>
                       setIntakeAnswers((current) => ({ ...current, [question.id]: event.target.value }))
                     }
                     placeholder="Kratak odgovor"
+                    required={question.required !== false}
                   />
                 </label>
               ))}
               <label className="field">
-                <span>Fotografije (1–3) *</span>
+                <span>Fotografije (1–3) <em>(obavezno)</em></span>
                 <input
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
@@ -4494,11 +4801,25 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               {intakePhotos.length > 0 && (
                 <div className="intake-thumbs">
                   {intakePhotos.map((photo, index) => (
-                    <img key={index} src={photo} alt={`Kvar ${index + 1}`} />
+                    <button
+                      key={index}
+                      type="button"
+                      className="intake-thumbs__item"
+                      aria-label={`Ukloni fotografiju ${index + 1}`}
+                      onClick={() =>
+                        setIntakePhotos((current) => current.filter((_, photoIndex) => photoIndex !== index))
+                      }
+                    >
+                      <img src={photo} alt={`Kvar ${index + 1}`} />
+                      <span>Ukloni</span>
+                    </button>
                   ))}
                 </div>
               )}
               {intakeBusy && <p className="note">Pripremam fotografije…</p>}
+              {!intakeBusy && intakePhotos.length === 0 && (
+                <p className="note note--warn">Bez fotografije ne možete poslati zahtev.</p>
+              )}
             </div>
 
             {homeVerticalTab === "scheduled" && (
@@ -5055,6 +5376,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           (mode === "driver" && screen === "home")
             ? " shell--plain"
             : ""
+        }${
+          mode === "driver" &&
+          (screen === "waiting" ||
+            screen === "booked" ||
+            screen === "tracking" ||
+            screen === "complete" ||
+            screen === "quote")
+            ? " shell--flow"
+            : ""
         }`}
       >
 
@@ -5096,10 +5426,20 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
               <div className="waiting-head__copy">
                 <p className="form-kicker">Hitna pomoć</p>
-                <h2>Čekamo potvrdu majstora</h2>
+                <h2>
+                  {quoteProposal?.status === "PENDING"
+                    ? "Predložena korekcija cene"
+                    : providerViewed
+                      ? "Majstor je pregledao zahtev"
+                      : "Čekamo potvrdu majstora"}
+                </h2>
                 <p className="waiting-head__status">
                   <span className="waiting-pulse" />
-                  {provider?.name ?? selectedProviderService?.provider.name ?? "Majstor"} je obavešten · {waitSeconds}s
+                  {quoteProposal?.status === "PENDING"
+                    ? "Potvrdite ili odbijte novi iznos — kontakt ostaje sakriven"
+                    : providerViewed
+                      ? `${provider?.name ?? selectedProviderService?.provider.name ?? "Majstor"} razmatra zahtev · ${waitSeconds}s`
+                      : `${provider?.name ?? selectedProviderService?.provider.name ?? "Majstor"} je obavešten · ${waitSeconds}s`}
                 </p>
               </div>
             </header>
@@ -5148,8 +5488,39 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
             </div>
 
+            {quoteProposal?.status === "PENDING" && (
+              <div className="quote-revision quote-revision--panel">
+                <div className="quote-revision__head">
+                  <span className="form-kicker">Korekcija cene</span>
+                  <strong className="quote-revision__amount">
+                    {quoteProposal.amount.toLocaleString(APP_LOCALE)} RSD
+                  </strong>
+                </div>
+                <p className="quote-revision__reason">
+                  {quoteProposal.reason || "Majstor predlaže drugačiji iznos pre prihvatanja."}
+                </p>
+                <p className="quote-revision__hint">Broj telefona se prikazuje tek posle vaše potvrde.</p>
+                <div className="quote-revision__actions">
+                  <button className="btn btn--primary" disabled={loading} onClick={() => void decideQuoteRevision("accept")}>
+                    Prihvati korekciju
+                  </button>
+                  <button className="btn btn--ghost" disabled={loading} onClick={() => void decideQuoteRevision("decline")}>
+                    Odbij
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <p className="note cancel-policy-note">
+              Otkaz je moguć dok majstor ne krene ka vama. Broj telefona se otključava posle prihvatanja cene.
+              Plaćanje: gotovina na licu mesta.
+            </p>
             <div className="waiting-actions">
-              <button className="btn btn--ghost btn--block" onClick={cancelRequest} disabled={loading}>
+              <button
+                className="btn btn--ghost btn--block"
+                onClick={() => void cancelRequest()}
+                disabled={loading}
+              >
                 Otkaži zahtev
               </button>
             </div>
@@ -5236,28 +5607,14 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
             )}
 
-            {quoteProposal?.status === "PENDING" && (
-              <div className="quote-revision">
-                <span className="form-kicker">Predložena doplata</span>
-                <h3>{quoteProposal.amount.toLocaleString(APP_LOCALE)} RSD</h3>
-                <p>{quoteProposal.reason || "Majstor predlaže veći iznos."}</p>
-                <div className="quote-revision__actions">
-                  <button className="btn btn--primary" disabled={loading} onClick={() => void decideQuoteRevision("accept")}>
-                    Potvrdi
-                  </button>
-                  <button className="btn btn--ghost" disabled={loading} onClick={() => void decideQuoteRevision("decline")}>
-                    Odbij
-                  </button>
-                </div>
-              </div>
-            )}
-
             <div className="waiting-actions">
-              {!bookingConfirmed && (
-                <button className="btn btn--ghost btn--block" onClick={cancelRequest} disabled={loading}>
-                  Otkaži zahtev
-                </button>
-              )}
+              <button
+                className="btn btn--ghost btn--block"
+                onClick={() => void cancelRequest()}
+                disabled={loading}
+              >
+                Otkaži zahtev
+              </button>
               {bookingConfirmed && (
                 <button
                   className="btn btn--primary btn--block"
@@ -5350,23 +5707,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <a className="btn btn--secondary btn--block" href={`tel:${contactPhone}`}>
                   Pozovi majstora · {contactPhone}
                 </a>
-                <small>Broj je dostupan tek posle prihvatanja zahteva.</small>
-              </div>
-            )}
-
-            {quoteProposal?.status === "PENDING" && (
-              <div className="quote-revision">
-                <span className="form-kicker">Predložena doplata</span>
-                <h3>{quoteProposal.amount.toLocaleString(APP_LOCALE)} RSD</h3>
-                <p>{quoteProposal.reason || "Majstor predlaže veći iznos pre nastavka rada."}</p>
-                <div className="quote-revision__actions">
-                  <button className="btn btn--primary" disabled={loading} onClick={() => void decideQuoteRevision("accept")}>
-                    Potvrdi doplatu
-                  </button>
-                  <button className="btn btn--ghost" disabled={loading} onClick={() => void decideQuoteRevision("decline")}>
-                    Odbij
-                  </button>
-                </div>
+                <small>Broj je dostupan posle prihvatanja zahteva.</small>
               </div>
             )}
 
@@ -5397,9 +5738,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 >
                   {loading ? "Završavam..." : "Potvrdi završetak"}
                 </button>
-                <button className="btn btn--ghost btn--block" onClick={cancelRequest} disabled={loading}>
-                  Otkaži zahtev
-                </button>
+                {!["EN_ROUTE", "ON_SITE"].includes(tracking?.status ?? "ASSIGNED") && (
+                  <button
+                    className="btn btn--ghost btn--block"
+                    onClick={() => void cancelRequest()}
+                    disabled={loading}
+                  >
+                    Otkaži zahtev
+                  </button>
+                )}
               </div>
             </div>
           </section>
@@ -5541,8 +5888,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
               <nav className="dashboard-nav" aria-label="Navigacija radnog prostora">
                 {([
-                  ["overview", "Pregled", "01"],
-                  ["requests", "Zahtevi", "02"],
+                  ["overview", "Pregled poslova", "01"],
+                  ["requests", "Moji zahtevi", "02"],
                   ["calendar", "Kalendar", "03"],
                   ["services", "Usluge", "04"],
                   ["wallet", "Novčanik", "05"],
@@ -5556,7 +5903,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     <span>{number}</span>
                     <em>{label}</em>
                     {tab === "overview" && openRequests.length > 0 && (
-                      <b className="dashboard-nav__badge" aria-label={`${openRequests.length} novih zahteva`}>
+                      <b className="dashboard-nav__badge" aria-label={`${openRequests.length} novih poslova`}>
                         {openRequests.length > 9 ? "9+" : openRequests.length}
                       </b>
                     )}
@@ -5570,8 +5917,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               <header className="dashboard-header">
                 <div className="dashboard-header__title">
                   <span className="form-kicker">Vaš radni prostor</span>
-                  <h2>{dashboardTab === "overview" ? `Zdravo, ${helperProfile.name.split(" ")[0]}` : ({
-                    requests: "Zahtevi",
+                  <h2>{dashboardTab === "overview" ? "Pregled poslova" : ({
+                    requests: "Moji zahtevi",
                     calendar: "Kalendar",
                     services: "Usluge i cene",
                     wallet: "Novčanik",
@@ -5596,12 +5943,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <div className="inbox-alert-banner" role="status">
                   <div>
                     <strong>
-                      Imate {openRequests.length} {openRequests.length === 1 ? "novi zahtev" : "novih zahteva"}
+                      Imate {openRequests.length} {openRequests.length === 1 ? "novi posao" : "novih poslova"}
                     </strong>
-                    <small>Otvorite pregled da prihvatite ili odbijete.</small>
+                    <small>Otvorite „Pregled poslova“ da pregledate oglas i odlučite.</small>
                   </div>
                   <button className="btn btn--primary btn--sm" onClick={() => navigate("/dashboard")}>
-                    Otvori inbox
+                    Pregled poslova
                   </button>
                 </div>
               )}
@@ -5700,33 +6047,33 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <section className="dashboard-card dashboard-card--inbox">
                     <div className="dashboard-card__head">
                       <div>
-                        <span className="form-kicker">Inbox</span>
-                        <h3>Novi zahtevi</h3>
+                        <span className="form-kicker">Stižu vam</span>
+                        <h3>Oglasi klijenata</h3>
                         <p className="dashboard-card__lede">
-                          Hitni poslovi i zakazani termini. Prihvatanje rezerviše kredite za proviziju.
+                          Pregledajte opis i fotografije, pa prihvatite ili predložite korekciju. Prihvatanje rezerviše kredite.
                         </p>
                       </div>
-                      <button className="icon-button" onClick={() => void refreshOpenRequests()} aria-label="Osveži zahteve">↻</button>
+                      <button className="icon-button" onClick={() => void refreshOpenRequests()} aria-label="Osveži nove poslove">↻</button>
                     </div>
                     {!helperOnline && (
                       <div className="empty-state empty-state--premium">
-                        <strong>Hitni zahtevi su pauzirani</strong>
-                        <p>Uključite dostupnost za hitne poslove. Zakazane termine i dalje možete potvrditi.</p>
+                        <strong>Hitni poslovi su pauzirani</strong>
+                        <p>Uključite dostupnost za hitne pozive. Zakazane termine i dalje možete potvrditi.</p>
                       </div>
                     )}
                     {helperOnline && needsHelperSetup && (
                       <div className="empty-state empty-state--premium">
                         <strong>Nedostaje usluga</strong>
-                        <p>Objavite bar jednu aktivnu uslugu da vas vozači vide.</p>
+                        <p>Objavite bar jednu aktivnu uslugu da vas klijenti vide.</p>
                       </div>
                     )}
                     {helperOnline && !needsHelperSetup && openRequests.length === 0 && (
                       <div className="empty-state empty-state--premium">
-                        <strong>Nema novih zahteva</strong>
-                        <p>Ostanite online — novi poslovi će se pojaviti ovde.</p>
+                        <strong>Nema novih oglasa</strong>
+                        <p>Ostanite dostupni — novi poslovi će se pojaviti ovde.</p>
                       </div>
                     )}
-                    <div className="request-stack">
+                    <div className="offer-stack">
                       {(helperOnline ? openRequests : openRequests.filter((item) => Boolean(item.scheduledAt))).slice(0, 6).map((item) => {
                         const distanceKm = haversineKm(
                           location.latitude,
@@ -5736,51 +6083,142 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         );
                         const relative = formatRelativeShort(item.createdAt, inboxClock);
                         const isFresh = freshRequestIds.includes(item.id);
+                        const isOpen = expandedInboxId === item.id || item.proposedQuoteStatus === "PENDING";
+                        const photos = item.intakePhotos?.length
+                          ? item.intakePhotos
+                          : [];
+                        const blurb = intakeOfferBlurb(item.intakeAnswers);
                         return (
                           <article
-                            className={isFresh ? "request-card request-card--new" : "request-card"}
+                            className={
+                              isFresh
+                                ? "offer-card offer-card--new"
+                                : isOpen
+                                  ? "offer-card offer-card--open"
+                                  : "offer-card"
+                            }
                             key={item.id}
                           >
-                            <div className="request-card__main">
-                              <span className="request-row__icon">{categoryLabel(catalogJobs, item.category).slice(0, 1)}</span>
-                              <div>
-                                <strong>{categoryLabel(catalogJobs, item.category)}</strong>
-                                <small>
-                                  {formatDistanceKm(distanceKm)}
-                                  {relative ? ` · ${relative}` : ""}
-                                  {item.scheduledAt
-                                    ? ` · termin ${new Date(item.scheduledAt).toLocaleString(APP_LOCALE, {
-                                        day: "numeric",
-                                        month: "short",
-                                        hour: "2-digit",
-                                        minute: "2-digit",
-                                      })}`
-                                    : item.etaMinutes != null
-                                      ? ` · ETA ${item.etaMinutes} min`
-                                      : ""}
-                                  {item.intakePhotoCount ? ` · ${item.intakePhotoCount} foto` : ""}
-                                </small>
-                              </div>
-                              <div className="request-row__price">
-                                <strong>{item.quoteAmount.toLocaleString(APP_LOCALE)}</strong>
-                                <small>{item.currency || "RSD"}</small>
-                              </div>
+                            <div className="offer-card__media" aria-hidden={photos.length === 0}>
+                              {photos[0] ? (
+                                <img src={photos[0]} alt="" />
+                              ) : (
+                                <div className="offer-card__placeholder">
+                                  <span>{categoryLabel(catalogJobs, item.category).slice(0, 1)}</span>
+                                  <small>Bez fotografije</small>
+                                </div>
+                              )}
+                              {photos.length > 1 && (
+                                <em className="offer-card__photo-count">+{photos.length - 1}</em>
+                              )}
                             </div>
-                            <div className="request-card__actions">
-                              <button
-                                className="btn btn--primary"
-                                disabled={helperBusyId === item.id}
-                                onClick={() => void acceptAsHelper(item.id)}
-                              >
-                                {item.scheduledAt ? "Potvrdi termin" : "Prihvati posao"}
-                              </button>
-                              <button
-                                className="btn btn--ghost btn--sm"
-                                disabled={helperBusyId === item.id}
-                                onClick={() => void declineAsHelper(item.id)}
-                              >
-                                Odbij
-                              </button>
+                            <div className="offer-card__body">
+                              <div className="offer-card__topline">
+                                <div>
+                                  <strong>{categoryLabel(catalogJobs, item.category)}</strong>
+                                  <small>
+                                    {formatDistanceKm(distanceKm)}
+                                    {relative ? ` · ${relative}` : ""}
+                                    {item.scheduledAt
+                                      ? ` · termin ${new Date(item.scheduledAt).toLocaleString(APP_LOCALE, {
+                                          day: "numeric",
+                                          month: "short",
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })}`
+                                      : item.etaMinutes != null
+                                        ? ` · ETA ${item.etaMinutes} min`
+                                        : " · hitno"}
+                                  </small>
+                                </div>
+                                <div className="offer-card__price">
+                                  <strong>{item.quoteAmount.toLocaleString(APP_LOCALE)}</strong>
+                                  <small>{item.currency || "RSD"}</small>
+                                </div>
+                              </div>
+                              {blurb ? (
+                                <p className="offer-card__blurb">{blurb}</p>
+                              ) : (
+                                <p className="offer-card__blurb offer-card__blurb--muted">
+                                  Klijent nije ostavio dodatni opis.
+                                </p>
+                              )}
+                              {photos.length > 1 && isOpen && (
+                                <div className="offer-card__thumbs">
+                                  {photos.map((photo, index) => (
+                                    <img key={index} src={photo} alt={`Fotografija ${index + 1}`} />
+                                  ))}
+                                </div>
+                              )}
+                              {!isOpen ? (
+                                <button
+                                  type="button"
+                                  className="btn btn--secondary btn--block"
+                                  onClick={() => openInboxRequest(item.id)}
+                                >
+                                  Pregledaj oglas
+                                </button>
+                              ) : (
+                                <div className="offer-card__actions">
+                                  {item.proposedQuoteStatus === "PENDING" ? (
+                                    <p className="note note--warn">
+                                      Korekcija poslata
+                                      {item.proposedQuoteAmount != null
+                                        ? ` (${item.proposedQuoteAmount.toLocaleString(APP_LOCALE)} RSD)`
+                                        : ""}
+                                      . Čeka se odgovor klijenta.
+                                    </p>
+                                  ) : (
+                                    <>
+                                      <div className="request-card__decision">
+                                        <button
+                                          className="btn btn--primary"
+                                          disabled={helperBusyId === item.id}
+                                          onClick={() => void acceptAsHelper(item.id)}
+                                        >
+                                          {item.scheduledAt ? "Potvrdi termin" : "Prihvati posao"}
+                                        </button>
+                                        <button
+                                          className="btn btn--ghost btn--sm"
+                                          disabled={helperBusyId === item.id}
+                                          onClick={() => void declineAsHelper(item.id)}
+                                        >
+                                          Odbij
+                                        </button>
+                                      </div>
+                                      <div className="quote-propose">
+                                        <label>
+                                          <span>Nova cena</span>
+                                          <input
+                                            type="number"
+                                            min={item.quoteAmount + 1}
+                                            placeholder={`${item.quoteAmount + 500}`}
+                                            value={proposeAmount}
+                                            onChange={(e) => setProposeAmount(e.target.value === "" ? "" : Number(e.target.value))}
+                                          />
+                                        </label>
+                                        <label>
+                                          <span>Razlog</span>
+                                          <input
+                                            type="text"
+                                            placeholder="npr. dodatni deo / km"
+                                            value={proposeReason}
+                                            onChange={(e) => setProposeReason(e.target.value)}
+                                          />
+                                        </label>
+                                        <button
+                                          type="button"
+                                          className="btn btn--secondary quote-propose__submit"
+                                          disabled={helperBusyId === item.id}
+                                          onClick={() => void proposeQuoteRevision(item.id, item.quoteAmount)}
+                                        >
+                                          Predloži korekciju
+                                        </button>
+                                      </div>
+                                    </>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           </article>
                         );
@@ -5797,7 +6235,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       <span className="form-kicker">Zakazano</span>
                       <h3>Nedeljni kalendar</h3>
                       <p className="dashboard-card__lede">
-                        Termini koje ste potvrdili. Pomeranje menja vreme; prihvatanje i dalje ide preko inboxa.
+                        Termini koje ste potvrdili. Pomeranje menja vreme; novi termini stižu u „Pregled poslova“.
                       </p>
                     </div>
                     <div className="calendar-nav" role="group" aria-label="Nedelja">
@@ -5954,11 +6392,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <section className="dashboard-card">
                   <div className="dashboard-card__head dashboard-card__head--stack">
                     <div>
-                      <span className="form-kicker">Istorija</span>
+                      <span className="form-kicker">Prihvaćeno</span>
                       <h3>Moji zahtevi</h3>
                       <p className="dashboard-card__lede">
-                        RESERVE pri prihvatanju, CAPTURE po završetku. REFUND samo pre naplate.
-                        Otkaz posle otključanog kontakta ne vraća rezervaciju.
+                        Ovde su poslovi koje ste prihvatili: poziv klijentu, završetak i status.
+                        RESERVE pri prihvatanju, CAPTURE po završetku.
                       </p>
                     </div>
                     <button className="icon-button" onClick={() => void refreshHelperRequests()} aria-label="Osveži moje zahteve">↻</button>
@@ -5966,7 +6404,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   {helperRequests.length === 0 && (
                     <div className="empty-state empty-state--premium">
                       <strong>Još nema zahteva</strong>
-                      <p>Kada prihvatite posao, pojaviće se ovde sa statusom i akcijama.</p>
+                      <p>Kad prihvatite oglas iz „Pregled poslova“, pojaviće se ovde.</p>
                     </div>
                   )}
                   <div className="request-stack">
@@ -5995,35 +6433,14 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         </div>
                         {!["COMPLETED", "CANCELLED", "MATCHING"].includes(item.status) && (
                           <div className="request-card__actions request-card__actions--stack">
-                            <div className="quote-propose">
-                              <label>
-                                <span>Novi iznos</span>
-                                <input
-                                  type="number"
-                                  min={item.quoteAmount + 1}
-                                  placeholder={`${item.quoteAmount + 500}`}
-                                  value={proposeAmount}
-                                  onChange={(e) => setProposeAmount(e.target.value === "" ? "" : Number(e.target.value))}
-                                />
-                              </label>
-                              <label>
-                                <span>Razlog</span>
-                                <input
-                                  type="text"
-                                  placeholder="npr. dodatni deo / km"
-                                  value={proposeReason}
-                                  onChange={(e) => setProposeReason(e.target.value)}
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                className="btn btn--ghost btn--sm quote-propose__submit"
-                                disabled={helperBusyId === item.id}
-                                onClick={() => void proposeQuoteRevision(item.id)}
+                            {helperCustomerPhones[item.id] && (
+                              <a
+                                className="btn btn--secondary btn--sm request-card__call"
+                                href={`tel:${helperCustomerPhones[item.id]}`}
                               >
-                                Predloži doplatu
-                              </button>
-                            </div>
+                                Pozovi klijenta · {helperCustomerPhones[item.id]}
+                              </a>
+                            )}
                             <button
                               type="button"
                               className="btn btn--primary request-card__complete"
@@ -6493,12 +6910,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <section className="dashboard-card wallet-card dashboard-card--wallet">
                   <div className="dashboard-card__head">
                     <div>
-                      <span className="form-kicker">Krediti</span>
+                      <span className="form-kicker">Krediti · gotovina na terenu</span>
                       <h3>Novčanik</h3>
                       <p className="dashboard-card__lede">
-                        RESERVE pri prihvatanju, CAPTURE po završetku. REFUND samo pre naplate.
+                        Klijent plaća gotovinom. Platforma rezerviše proviziju iz kredita (RESERVE → CAPTURE).
                       </p>
                     </div>
+                    <span className="status-chip status-chip--warn">DEMO dopuna</span>
                     <button className="icon-button" onClick={() => void refreshWallet()} aria-label="Osveži novčanik">↻</button>
                   </div>
                   <div className="detail-table detail-table--compact">
@@ -6517,7 +6935,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   </div>
                   <p className="wallet-card__note">
                     RESERVE pri prihvatanju (~15%, min. 200 RSD). CAPTURE (provizija) po COMPLETED.
-                    REFUND samo kad state machine dozvoli. Doplata na terenu povećava rezervaciju posle potvrde klijenta.
+                    REFUND samo kad state machine dozvoli.
                     Primer:{" "}
                     {(() => {
                       const sample =
@@ -6546,7 +6964,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     </button>
                   </div>
                   <p className="wallet-card__note">
-                    Dopuni svoj novčanik karticom, IPS-om ili virmanom. (Plaćanje je za sada demo — bez prave naplate.)
+                    Dopuna je <strong>simulacija</strong> (bez prave naplate). Koristi se za test rezervacije provizije.
+                    U produkciji: gotovina klijentu, krediti = saldo za RESERVE/CAPTURE.
                   </p>
                   {walletLedger.length > 0 && (
                     <div className="wallet-ledger">
@@ -6599,8 +7018,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           >
             <div className="request-modal__head request-modal__head--bar">
               <div>
-                <h2>Prijava</h2>
-                <p>Potvrdite broj telefona da biste poslali zahtev.</p>
+                <h2>Prijava SMS kodom</h2>
+                <p>
+                  {customerOtpStep === "phone"
+                    ? "Unesite broj telefona. Poslaćemo SMS kod za potvrdu pre slanja zahteva."
+                    : `SMS kod je poslat na ${customerPhone.trim() || "vaš broj"}. Unesite 6 cifara iz poruke.`}
+                </p>
               </div>
               <button
                 type="button"
@@ -6617,24 +7040,26 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             </div>
             {customerOtpStep === "phone" ? (
               <label className="field">
-                <span>Telefon</span>
+                <span>Telefon <em>(obavezno)</em></span>
                 <input
                   value={customerPhone}
                   onChange={(event) => setCustomerPhone(event.target.value)}
                   placeholder="06x xxx xxxx"
                   autoComplete="tel"
                   inputMode="tel"
+                  autoFocus
                 />
               </label>
             ) : (
               <label className="field">
-                <span>SMS kod</span>
+                <span>SMS kod <em>(obavezno)</em></span>
                 <input
                   value={customerOtpCode}
                   onChange={(event) => setCustomerOtpCode(event.target.value)}
                   placeholder="6 cifara"
                   inputMode="numeric"
                   autoComplete="one-time-code"
+                  autoFocus
                 />
               </label>
             )}
@@ -6874,9 +7299,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <section className="request-modal topup-sim anim-pop" onClick={(event) => event.stopPropagation()}>
             <div className="request-modal__head request-modal__head--bar">
               <div>
-                <span className="form-kicker">Dopuna novčanika</span>
+                <span className="form-kicker">Dopuna · DEMO</span>
                 <h2 id="topup-sim-title">Dodaj kredite</h2>
-                <p>Izaberi iznos i način plaćanja — kao na drugim aplikacijama.</p>
+                <p>Simulacija bez prave naplate. Krediti služe za RESERVE/CAPTURE provizije; klijent plaća gotovinom.</p>
               </div>
               <button
                 type="button"

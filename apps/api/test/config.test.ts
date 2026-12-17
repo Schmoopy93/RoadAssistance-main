@@ -38,15 +38,32 @@ test("production requires strong CATALOG_ADMIN_KEY", () => {
   );
 });
 
-test("production requires SMS_PROVIDER=http and SMS_HTTP_URL unless SMS_SIMULATION", () => {
+test("production requires SMS_PROVIDER=http|twilio unless SMS_SIMULATION", () => {
   assert.throws(
     () => loadConfig({ ...productionBase, SMS_PROVIDER: "console" }),
-    /SMS_PROVIDER=http/
+    /SMS_PROVIDER=http\|twilio/
   );
   assert.throws(
     () => loadConfig({ ...productionBase, SMS_HTTP_URL: undefined }),
     /SMS_HTTP_URL/
   );
+  assert.throws(
+    () => loadConfig({
+      ...productionBase,
+      SMS_PROVIDER: "twilio",
+      SMS_HTTP_URL: undefined,
+    }),
+    /TWILIO_/
+  );
+  const twilio = loadConfig({
+    ...productionBase,
+    SMS_PROVIDER: "twilio",
+    SMS_HTTP_URL: undefined,
+    TWILIO_ACCOUNT_SID: "ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    TWILIO_AUTH_TOKEN: "token-token-token",
+    TWILIO_FROM_NUMBER: "+381611111111",
+  });
+  assert.equal(twilio.nodeEnv, "production");
   const simulated = loadConfig({
     ...productionBase,
     SMS_PROVIDER: "console",

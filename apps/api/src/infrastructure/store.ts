@@ -134,6 +134,7 @@ export interface IStore {
   findRequestById(id: string): Promise<StoredRequest | null>;
   listMatchingRequests(): Promise<StoredRequest[]>;
   updateRequest(id: string, data: Partial<StoredRequest>): Promise<StoredRequest>;
+  clearMatchingQuoteProposal(id: string): Promise<StoredRequest>;
   tryAssignProvider(
     id: string,
     providerId: string,
@@ -283,6 +284,21 @@ class InMemoryStore implements IStore {
     const existing = this.requests.get(id);
     if (!existing) throw new Error(`Request ${id} not found`);
     const updated = { ...existing, ...data, updatedAt: new Date() };
+    this.requests.set(id, updated);
+    return updated;
+  }
+
+  async clearMatchingQuoteProposal(id: string): Promise<StoredRequest> {
+    const existing = this.requests.get(id);
+    if (!existing) throw new Error(`Request ${id} not found`);
+    const updated: StoredRequest = {
+      ...existing,
+      providerId: undefined,
+      proposedQuoteAmount: undefined,
+      proposedQuoteReason: undefined,
+      proposedQuoteStatus: "NONE",
+      updatedAt: new Date(),
+    };
     this.requests.set(id, updated);
     return updated;
   }
@@ -682,6 +698,19 @@ class PrismaStore implements IStore {
         completionPinExpiresAt: data.completionPinExpiresAt,
         matchingExpiresAt: data.matchingExpiresAt,
       }
+    });
+    return this.mapRequest(r);
+  }
+
+  async clearMatchingQuoteProposal(id: string): Promise<StoredRequest> {
+    const r = await this.prisma.roadsideRequest.update({
+      where: { id },
+      data: {
+        providerId: null,
+        proposedQuoteAmount: null,
+        proposedQuoteReason: null,
+        proposedQuoteStatus: "NONE",
+      },
     });
     return this.mapRequest(r);
   }

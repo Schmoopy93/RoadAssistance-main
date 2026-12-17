@@ -133,12 +133,6 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
       refundProviderCredits: false,
       captureProviderCredits: false,
     },
-    CANCELLED_BY_CUSTOMER: {
-      newStatus: "CANCELLED",
-      applyProviderPenalty: false,
-      refundProviderCredits: false,
-      captureProviderCredits: true,
-    },
     CANCELLED_BY_PROVIDER: {
       newStatus: "CANCELLED",
       applyProviderPenalty: true,
@@ -162,6 +156,12 @@ const TRANSITIONS: Record<AssistanceRequestStatus, TransitionMap> = {
     COMPLETION_CONFIRMED: {
       newStatus: "COMPLETED",
       applyProviderPenalty: false,
+      refundProviderCredits: false,
+      captureProviderCredits: true,
+    },
+    CANCELLED_BY_PROVIDER: {
+      newStatus: "CANCELLED",
+      applyProviderPenalty: true,
       refundProviderCredits: false,
       captureProviderCredits: true,
     },

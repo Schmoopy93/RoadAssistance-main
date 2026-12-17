@@ -44,6 +44,10 @@ import {
   resolveAvailabilityWindows,
 } from "../../domain/scheduling.service.js";
 import { getProviderAvatar, setProviderAvatar } from "../../infrastructure/avatar-store.js";
+import {
+  removeProviderPushSubscription,
+  saveProviderPushSubscription,
+} from "../../infrastructure/push-subscriptions.js";
 import { isAdminRequest } from "../../http/admin-auth.js";
 import {
   clearProviderSessionCookie,
@@ -199,6 +203,42 @@ export function registerProviderRoutes(router: Router): void {
     }
   });
 
+  router.post("/api/v1/providers/me/push-subscription", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      const endpoint = typeof req.body?.endpoint === "string" ? req.body.endpoint.trim() : "";
+      if (!endpoint) {
+        return res.status(400).json({ error: "endpoint is required" });
+      }
+      const keys = req.body?.keys && typeof req.body.keys === "object"
+        ? {
+            p256dh: typeof req.body.keys.p256dh === "string" ? req.body.keys.p256dh : undefined,
+            auth: typeof req.body.keys.auth === "string" ? req.body.keys.auth : undefined,
+          }
+        : undefined;
+      const saved = saveProviderPushSubscription(provider.id, { endpoint, keys });
+      return res.status(201).json({ ok: true, subscription: saved });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.delete("/api/v1/providers/me/push-subscription", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      removeProviderPushSubscription(provider.id);
+      return res.status(204).send();
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
   router.get("/api/v1/providers/me/requests", async (req: Request, res: Response) => {
     try {
       const provider = await requireProvider(req);
@@ -214,6 +254,8 @@ export function registerProviderRoutes(router: Router): void {
           latitude: request.latitude,
           longitude: request.longitude,
           scheduledAt: request.scheduledAt?.toISOString() ?? null,
+          proposedQuoteStatus: request.proposedQuoteStatus ?? "NONE",
+          proposedQuoteAmount: request.proposedQuoteAmount ?? null,
           createdAt: request.createdAt,
           updatedAt: request.updatedAt,
         })),
@@ -663,7 +705,10 @@ export function registerProviderRoutes(router: Router): void {
             mode: offer.request.scheduledAt ? "scheduled" : "urgent",
             trackingEnabled: !offer.request.scheduledAt,
             intakePhotoCount: offer.request.intakePhotos?.length ?? 0,
+            intakePhotos: (offer.request.intakePhotos ?? []).slice(0, 3),
             intakeAnswers: offer.request.intakeAnswers ?? null,
+            proposedQuoteStatus: offer.request.proposedQuoteStatus ?? "NONE",
+            proposedQuoteAmount: offer.request.proposedQuoteAmount ?? null,
             createdAt: offer.request.createdAt,
           },
         })),

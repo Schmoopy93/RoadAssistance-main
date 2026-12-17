@@ -136,8 +136,8 @@ export const requestSchema = z.object({
 });
 
 export const quoteRevisionSchema = z.object({
-  proposedAmount: z.number().positive().max(1_000_000),
-  reason: z.string().trim().min(3).max(500)
+  proposedAmount: z.coerce.number().positive().max(1_000_000),
+  reason: z.string().trim().min(1).max(500),
 });
 
 export const quoteRevisionDecisionSchema = z.object({

@@ -24,6 +24,9 @@ const configSchema = z.object({
     (value) => value === "" ? undefined : value,
     z.string().url().optional()
   ),
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_FROM_NUMBER: z.string().optional(),
   PROVIDER_AUTO_VERIFY: z.string().optional(),
   DEMO_CUSTOMER_ID: z.preprocess(
     (value) => value === "" ? undefined : value,
@@ -84,11 +87,23 @@ export function loadConfig(source: NodeJS.ProcessEnv): AppConfig {
     );
     const smsProvider = (parsed.data.SMS_PROVIDER ?? "console").trim().toLowerCase();
     if (!smsSimulation) {
-      if (smsProvider !== "http") {
-        throw new Error("SMS_PROVIDER=http is required in production (or set SMS_SIMULATION=true for demo OTP).");
+      if (smsProvider !== "http" && smsProvider !== "twilio") {
+        throw new Error(
+          "SMS_PROVIDER=http|twilio is required in production (or set SMS_SIMULATION=true for demo OTP)."
+        );
       }
-      if (!parsed.data.SMS_HTTP_URL) {
+      if (smsProvider === "http" && !parsed.data.SMS_HTTP_URL) {
         throw new Error("SMS_HTTP_URL is required in production when SMS_PROVIDER=http.");
+      }
+      if (smsProvider === "twilio") {
+        const sid = parsed.data.TWILIO_ACCOUNT_SID?.trim();
+        const token = parsed.data.TWILIO_AUTH_TOKEN?.trim();
+        const from = parsed.data.TWILIO_FROM_NUMBER?.trim();
+        if (!sid || !token || !from) {
+          throw new Error(
+            "TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER are required when SMS_PROVIDER=twilio."
+          );
+        }
       }
     }
 

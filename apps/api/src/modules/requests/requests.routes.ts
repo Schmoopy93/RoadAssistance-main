@@ -12,6 +12,7 @@ import { ProviderSessionError } from "../../domain/provider-auth.service.js";
 import { getPriceQuote } from "../../domain/pricing.service.js";
 import { scheduleAutoDispatch } from "../../domain/auto-dispatch.service.js";
 import {
+  InvalidProviderStatusTransitionError,
   ProviderCategoryNotAllowedError,
   ProviderNotAvailableError,
   ProviderNotVerifiedError,
@@ -58,6 +59,10 @@ import {
   intakeQuestionsForCategory,
 } from "../../domain/intake.service.js";
 import { servicePricingPayload } from "../../domain/service-pricing.js";
+import {
+  getRequestViewed,
+  markRequestViewed,
+} from "../../infrastructure/request-views.js";
 
 const CONTACT_UNLOCK_STATUSES = new Set(["ASSIGNED", "EN_ROUTE", "ON_SITE", "COMPLETED"]);
 
@@ -396,7 +401,10 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     const provider = record.providerId
       ? await store.findProviderById(record.providerId)
       : null;
-    const contactUnlocked = CONTACT_UNLOCK_STATUSES.has(record.status);
+    const contactUnlocked =
+      CONTACT_UNLOCK_STATUSES.has(record.status)
+      && record.proposedQuoteStatus !== "PENDING";
+    const viewed = getRequestViewed(record.id);
 
     return res.json({
       id: record.id,
@@ -409,6 +417,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       mode: record.scheduledAt ? "scheduled" : "urgent",
       trackingEnabled: !record.scheduledAt,
       contactLocked: !contactUnlocked,
+      providerViewedAt: viewed?.viewedAt ?? null,
       proposedQuoteAmount: record.proposedQuoteAmount ?? null,
       proposedQuoteReason: record.proposedQuoteReason ?? null,
       proposedQuoteStatus: record.proposedQuoteStatus ?? "NONE",
@@ -437,7 +446,45 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     });
   });
 
-  // GET /api/v1/requests/:id/contacts — phones only after ASSIGNED
+  // POST /api/v1/requests/:id/view — majstor je pregledao zahtev (obaveštenje klijentu)
+  router.post("/api/v1/requests/:id/view", async (req: Request, res: Response) => {
+    try {
+      const sessionProvider = await requireProvider(req);
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.status !== "MATCHING") {
+        return res.status(409).json({ error: "Pregled je moguć samo dok zahtev čeka majstora." });
+      }
+      const pendingOffer = await store.findPendingOffer(record.id, sessionProvider.id);
+      if (!pendingOffer && record.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
+      const marked = markRequestViewed(record.id, sessionProvider.id);
+      if (!marked.alreadyViewed) {
+        const payload = {
+          requestId: record.id,
+          providerId: sessionProvider.id,
+          providerName: sessionProvider.name,
+          viewedAt: marked.viewedAt,
+        };
+        io.to(`request:${record.id}`).emit("request.viewed", payload);
+        io.emit("request.viewed", payload);
+      }
+      return res.json({
+        requestId: record.id,
+        viewedAt: marked.viewedAt,
+        alreadyViewed: marked.alreadyViewed,
+      });
+    } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
+      throw e;
+    }
+  });
+
+  // GET /api/v1/requests/:id/contacts — phones after ASSIGNED, locked while doplata PENDING
   router.get("/api/v1/requests/:id/contacts", async (req: Request, res: Response) => {
     try {
       const store = await getStore();
@@ -447,6 +494,13 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         return res.status(403).json({
           error: "Kontakt se otključava tek kad majstor prihvati zahtev.",
           code: "CONTACT_LOCKED",
+          contactLocked: true,
+        });
+      }
+      if (record.proposedQuoteStatus === "PENDING") {
+        return res.status(403).json({
+          error: "Kontakt ostaje zaključan dok klijent ne potvrdi ili odbije doplatu.",
+          code: "CONTACT_LOCKED_QUOTE_PENDING",
           contactLocked: true,
         });
       }
@@ -510,6 +564,11 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       const store = await getStore();
       const record = await store.findRequestById(String(req.params.id));
       if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.proposedQuoteStatus === "PENDING") {
+        return res.status(409).json({
+          error: "Postoji korekcija na čekanju. Sačekajte odgovor klijenta ili neka klijent odbije predlog.",
+        });
+      }
 
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_ACCEPTED");
 
@@ -1023,44 +1082,58 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     });
   });
 
-  // POST /api/v1/requests/:id/quote-revision — majstor predlaže doplatu
+  // POST /api/v1/requests/:id/quote-revision — samo pre prihvatanja (MATCHING + offer)
   router.post("/api/v1/requests/:id/quote-revision", async (req: Request, res: Response) => {
     const parsed = quoteRevisionSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ error: "Invalid quote revision", details: parsed.error.flatten() });
+      const fields = parsed.error.flatten().fieldErrors;
+      const amountIssue = fields.proposedAmount?.[0];
+      const reasonIssue = fields.reason?.[0];
+      return res.status(400).json({
+        error: reasonIssue
+          ? "Unesite razlog korekcije."
+          : amountIssue
+            ? "Unesite validan novi iznos (veći od 0)."
+            : "Neispravan predlog korekcije.",
+        details: parsed.error.flatten(),
+      });
     }
     try {
       const sessionProvider = await requireProvider(req);
       const store = await getStore();
       const record = await store.findRequestById(String(req.params.id));
       if (!record) return res.status(404).json({ error: "Request not found" });
-      if (record.providerId !== sessionProvider.id) {
-        return res.status(403).json({ error: "Forbidden" });
+
+      const pendingOffer = await store.findPendingOffer(record.id, sessionProvider.id);
+      if (record.status !== "MATCHING" || !pendingOffer) {
+        return res.status(409).json({
+          error: "Korekcija cene je moguća samo pre prihvatanja posla (iz inboxa).",
+        });
       }
-      if (!["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(record.status)) {
-        return res.status(409).json({ error: "Doplata se može predložiti samo tokom aktivnog posla." });
+      if (record.providerId && record.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "Forbidden" });
       }
       if (parsed.data.proposedAmount <= record.quoteAmount) {
         return res.status(400).json({ error: "Novi iznos mora biti veći od trenutne cene." });
       }
 
       const updated = await store.updateRequest(record.id, {
+        providerId: sessionProvider.id,
         proposedQuoteAmount: parsed.data.proposedAmount,
         proposedQuoteReason: parsed.data.reason,
         proposedQuoteStatus: "PENDING",
       });
-      io.to(`request:${record.id}`).emit("request.quote_revision", {
+      const payload = {
         requestId: record.id,
         proposedAmount: updated.proposedQuoteAmount,
         reason: updated.proposedQuoteReason,
-        status: "PENDING",
-      });
-      io.emit("request.quote_revision", {
-        requestId: record.id,
-        proposedAmount: updated.proposedQuoteAmount,
-        reason: updated.proposedQuoteReason,
-        status: "PENDING",
-      });
+        status: "PENDING" as const,
+        providerId: sessionProvider.id,
+        providerName: sessionProvider.name,
+        matching: true,
+      };
+      io.to(`request:${record.id}`).emit("request.quote_revision", payload);
+      io.emit("request.quote_revision", payload);
       return res.json({
         id: updated.id,
         proposedQuoteAmount: updated.proposedQuoteAmount,
@@ -1110,52 +1183,114 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         }
       }
 
-      if (parsed.data.decision === "decline") {
-        const updated = await store.updateRequest(record.id, {
-          proposedQuoteStatus: "DECLINED",
+      const wasMatching = record.status === "MATCHING";
+
+      if (!wasMatching) {
+        return res.status(409).json({
+          error: "Korekcija važi samo pre prihvatanja posla.",
         });
+      }
+
+      if (parsed.data.decision === "decline") {
+        const updated = await store.clearMatchingQuoteProposal(record.id);
         io.emit("request.quote_revision", {
           requestId: record.id,
           status: "DECLINED",
           proposedAmount: record.proposedQuoteAmount,
+          matching: true,
         });
         return res.json({
           id: updated.id,
           quoteAmount: updated.quoteAmount,
-          proposedQuoteStatus: updated.proposedQuoteStatus,
+          proposedQuoteStatus: updated.proposedQuoteStatus ?? "NONE",
+          status: updated.status,
         });
       }
 
-      const previousAmount = record.quoteAmount;
       const nextAmount = record.proposedQuoteAmount;
-      if (record.providerId) {
-        try {
-          await wallet.topUpReserve(record.providerId, record.id, previousAmount, nextAmount);
-        } catch (e) {
-          if (wallet.isInsufficientCreditsError(e)) {
-            return res.status(402).json({
-              error: "Majstor nema dovoljno kredita za veću rezervaciju. Sačekajte dopunu novčanika.",
-              code: "INSUFFICIENT_CREDITS",
-            });
-          }
-          throw e;
+      if (!record.providerId) {
+        return res.status(409).json({ error: "Predlog nema vezanog majstora." });
+      }
+      const provider = await store.findProviderById(record.providerId);
+      if (!provider) return res.status(404).json({ error: "Provider not found" });
+
+      try {
+        await wallet.reserve(provider.id, record.id, nextAmount);
+      } catch (e) {
+        if (wallet.isInsufficientCreditsError(e)) {
+          return res.status(402).json({
+            error: "Majstor nema dovoljno kredita za rezervaciju. Sačekajte dopunu novčanika.",
+            code: "INSUFFICIENT_CREDITS",
+          });
         }
+        throw e;
+      }
+
+      const isScheduled = Boolean(record.scheduledAt);
+      const pin = isScheduled ? null : generateCompletionPin(record.id);
+      if (pin) rememberCompletionPin(record.id, pin.pin);
+      let tx;
+      try {
+        tx = transition("MATCHING", "PROVIDER_ACCEPTED");
+      } catch (e) {
+        if (pin) clearCompletionPin(record.id);
+        await wallet.refund(provider.id, record.id, nextAmount).catch(() => undefined);
+        throw e;
+      }
+      const assigned = await store.tryAssignProvider(record.id, provider.id, {
+        status: tx.newStatus,
+        completionPinHash: pin?.pinHash,
+        completionPinExpiresAt: pin?.expiresAt,
+      });
+      if (!assigned) {
+        if (pin) clearCompletionPin(record.id);
+        await wallet.refund(provider.id, record.id, nextAmount).catch(() => undefined);
+        return res.status(409).json({ error: "Request already assigned" });
+      }
+
+      const pendingOffer = await store.findPendingOffer(record.id, provider.id);
+      if (pendingOffer) {
+        await store.updateProviderOffer(pendingOffer.id, "ACCEPTED");
+      }
+      if (!isScheduled) {
+        await store.updateProvider(provider.id, {
+          workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
+        });
       }
 
       const updated = await store.updateRequest(record.id, {
         quoteAmount: nextAmount,
         proposedQuoteStatus: "ACCEPTED",
       });
+
+      const acceptedPayload = {
+        requestId: record.id,
+        providerId: provider.id,
+        providerName: provider.name,
+        providerRating: provider.ratingAverage,
+        etaMinutes: isScheduled ? null : record.etaMinutes,
+        completionPin: pin?.pin ?? null,
+        status: assigned.status,
+        scheduledAt: record.scheduledAt?.toISOString() ?? null,
+        mode: isScheduled ? "scheduled" as const : "urgent" as const,
+        trackingEnabled: !isScheduled,
+        quoteAmount: nextAmount,
+      };
+      io.to(`request:${record.id}`).emit("request.accepted", acceptedPayload);
+      io.emit("request.accepted", acceptedPayload);
       io.emit("request.quote_revision", {
         requestId: record.id,
         status: "ACCEPTED",
         quoteAmount: nextAmount,
         proposedAmount: nextAmount,
+        matching: true,
       });
       return res.json({
         id: updated.id,
         quoteAmount: updated.quoteAmount,
         proposedQuoteStatus: updated.proposedQuoteStatus,
+        status: assigned.status,
+        completionPin: pin?.pin ?? null,
       });
     } catch (e) {
       const mapped = mapSessionError(e, res);
@@ -1202,25 +1337,52 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
         if (provider) {
           if (tx.refundProviderCredits) {
-            await wallet.refund(provider.id, record.id, record.quoteAmount);
+            try {
+              await wallet.refund(provider.id, record.id, record.quoteAmount);
+            } catch (walletError) {
+              console.error("[requests] cancel refund failed:", (walletError as Error).message);
+            }
           }
           if (tx.captureProviderCredits) {
-            await wallet.capture(provider.id, record.id, record.quoteAmount);
+            try {
+              await wallet.capture(provider.id, record.id, record.quoteAmount);
+            } catch (walletError) {
+              console.error("[requests] cancel capture failed:", (walletError as Error).message);
+              try {
+                await wallet.refund(provider.id, record.id, record.quoteAmount);
+              } catch (refundError) {
+                console.error("[requests] cancel refund fallback failed:", (refundError as Error).message);
+              }
+            }
           }
           if (tx.applyProviderPenalty) {
-            await wallet.penalty(provider.id, record.id);
+            try {
+              await wallet.penalty(provider.id, record.id);
+            } catch (walletError) {
+              console.error("[requests] cancel penalty failed:", (walletError as Error).message);
+            }
           }
           if (provider.workStatus === "EN_ROUTE" || provider.workStatus === "ON_SITE") {
-            await store.updateProvider(provider.id, {
-              workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
-            });
+            try {
+              await store.updateProvider(provider.id, {
+                workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
+              });
+            } catch (statusError) {
+              if (!(statusError instanceof InvalidProviderStatusTransitionError)) {
+                console.error("[requests] cancel provider status reset failed:", (statusError as Error).message);
+              }
+            }
           }
         }
       }
 
       let bypassStrike: { strikeCount: number; status: string } | null = null;
       if (customerId && hadContact && ["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(record.status)) {
-        bypassStrike = await store.incrementUserBypassStrike(customerId);
+        try {
+          bypassStrike = await store.incrementUserBypassStrike(customerId);
+        } catch (strikeError) {
+          console.error("[requests] cancel bypass strike failed:", (strikeError as Error).message);
+        }
       }
 
       await store.updateRequest(record.id, { status: tx.newStatus });
@@ -1233,7 +1395,12 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         bypassStrike,
       });
     } catch (e) {
-      if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
+      if (e instanceof InvalidTransitionError) {
+        return res.status(409).json({
+          error: "Zahtev se više ne može otkazati u ovom statusu.",
+          code: "CANCEL_NOT_ALLOWED",
+        });
+      }
       throw e;
     }
   });
