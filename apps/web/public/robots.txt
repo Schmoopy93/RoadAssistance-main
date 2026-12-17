@@ -7,7 +7,9 @@ Allow: /og-image.jpg
 Allow: /og-image.png
 Allow: /logo.png
 Allow: /logo.webp
+Allow: /logo-main.webp
 Allow: /apple-touch-icon.png
+Allow: /favicon-64.png
 Allow: /favicon.svg
 Allow: /manifest.webmanifest
 Allow: /sitemap.xml

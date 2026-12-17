@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { io, type Socket } from "socket.io-client";
 import MapView from "./MapView";
 import { ListFilterBar, ListPager, LIST_PAGE_SIZE, paginateItems } from "./listPager";
+import { applyTheme, loadTheme, toggleTheme, type AppTheme } from "./theme";
 import { useToast } from "./toast";
 
 const API_URL =
@@ -158,8 +159,8 @@ function buildRouteJsonLd(route: string, title: string, description: string, url
       logo: {
         "@type": "ImageObject",
         url: DEFAULT_LOGO_IMAGE,
-        width: 981,
-        height: 948,
+        width: 1024,
+        height: 1024,
       },
       image: DEFAULT_OG_IMAGE,
       description: "Platforma koja povezuje klijente sa majstorima i lokalnim uslugama u Srbiji.",
@@ -335,6 +336,22 @@ const FALLBACK_VERTICALS: CatalogVertical[] = [
   { code: "YARD_GARDEN", label: "Dvorište, košenje i baštovanstvo", hint: "Košenje, orezivanje, sneg" },
   { code: "PEST_CONTROL", label: "Dezinsekcija i deratizacija (DDD)", hint: "Ose, bube, glodari" },
   { code: "PET_SERVICES", label: "Usluge za kućne ljubimce", hint: "Prevoz, šetanje, obilazak" },
+  { code: "MOBILITY_BIKES_EV", label: "Bicikli, e-bicikli i e-trotineti", hint: "Gume, kočnice, baterije na adresi" },
+  { code: "HOME_GARAGE_GATES", label: "Garažna vrata, kapije i rampe", hint: "Motori, daljinci, opruge" },
+  { code: "HOME_SOLAR_BACKUP", label: "Agregati, solari i EV punjači", hint: "Wallbox, agregat, UPS, inverter" },
+  { code: "HOME_ROOF_GUTTERS", label: "Krovovi, oluci i dimnjaci", hint: "Prokišnjavanje, oluci, crep" },
+  { code: "AUTO_TRAILER_BOAT", label: "Prikolice, kamp vozila i čamci", hint: "Kuka, gume, vanbrodski motori" },
+  { code: "AUTO_DETAILING_GLASS", label: "Auto-stakla, poliranje i oprema", hint: "Šoferke, farovi, parking senzori" },
+  { code: "HOME_UPHOLSTERY", label: "Tapetarija, koža i restauracija", hint: "Koža, federi, sundjer na licu mesta" },
+  { code: "HOME_SMALL_APPL", label: "Kafe aparati i mali kućni aparati", hint: "Espresso, usisivači, mikrotalasne" },
+  { code: "HOME_GYM_EQUIPMENT", label: "Servis kućnih sprava i traka", hint: "Trake, sobni bicikli, montaža" },
+  { code: "HOME_GLASS_MIRRORS", label: "Staklarija i ogledala na terenu", hint: "Staklo, ogledala, tuš kabine" },
+  { code: "GARDEN_IRRIGATION", label: "Navodnjavanje, pumpe i bazeni", hint: "Hidrofor, prskalice, filter bazena" },
+  { code: "TECH_ANTENNA_SAT", label: "Antene, sateliti i TV signal", hint: "Antene, DVB-T2, pojačivači" },
+  { code: "TECH_NETWORK_AUDIO", label: "Mreže, audio/video i pametni dom", hint: "Wi-Fi, soundbar, bekap podataka" },
+  { code: "EVENT_AV_STAGE", label: "Ozvučenje, rasveta i događaji", hint: "Ozvučenje, projektori, šatori" },
+  { code: "EVENT_FIELD_SUPPORT", label: "Terenska podrška i hitne nabavke", hint: "Dostava opreme, runner na terenu" },
+  { code: "TEXTILE_SHOE_REPAIR", label: "Brze popravke garderobe i obuće", hint: "Rajsferšlus, đon, skraćivanje" },
 ];
 
 const FALLBACK_CATEGORIES: CatalogJob[] = [
@@ -347,33 +364,128 @@ const FALLBACK_CATEGORIES: CatalogJob[] = [
   { value: "electrical", label: "OBD2 dijagnostika / Limp Mode", hint: "Dijagnostika i brisanje grešaka", code: "OBD2_DIAG_LIMP", verticalCode: "FIELD_AUTO_TECH" },
 ];
 
-type HomeVerticalTab = "urgent" | "scheduled";
+type HomeMegaDomainId = "urgent" | "auto" | "home" | "yard" | "clean" | "move";
 
-const HOME_VERTICAL_TABS: Array<{
-  id: HomeVerticalTab;
+/** Mega-meni: glavne kategorije → delatnosti (podkategorije). */
+const HOME_MEGA_DOMAINS: Array<{
+  id: HomeMegaDomainId;
   label: string;
+  hint: string;
+  tone?: "urgent";
   codes: readonly string[];
 }> = [
   {
     id: "urgent",
-    label: "Hitno 24/7",
+    label: "HITNO (00–24h)",
+    hint: "Hitne intervencije",
+    tone: "urgent",
     codes: [
       "ROAD_BATTERY", "ROAD_TIRES", "ROAD_FLUIDS", "AUTO_LOCKSMITH", "FIELD_AUTO_TECH",
       "TOW_RECOVERY", "PLUMBING_EMERGENCY", "ELECTRICAL_EMERGENCY", "LOCKSMITH_HOME",
-      "HEATING_GAS_EMERGENCY", "AC_EMERGENCY", "AUTO_LOGISTICS", "B2B_EMERGENCY",
+      "HEATING_GAS_EMERGENCY", "AC_EMERGENCY", "HOME_GARAGE_GATES", "HOME_SOLAR_BACKUP",
+      "HOME_ROOF_GUTTERS", "B2B_EMERGENCY",
     ],
   },
   {
-    id: "scheduled",
-    label: "Zakazano",
+    id: "auto",
+    label: "AUTO",
+    hint: "Vozilo i put",
     codes: [
-      "APPLIANCE_SERVICE", "PLUMBING_SCHEDULED", "ELECTRICAL_SCHEDULED", "AC_SERVICE_INSTALL",
-      "HANDYMAN", "WINDOWS_DOORS", "BLINDS_SCREENS", "PAINT_DRYWALL", "FLOORS_TILES",
-      "WELDING_FIELD", "AUTO_CARE_FIELD", "IT_NETWORK", "SECURITY_SMART", "MOVING_HELP",
-      "CLEANING_DEEP", "YARD_GARDEN", "PEST_CONTROL", "PET_SERVICES",
+      "ROAD_BATTERY", "ROAD_TIRES", "ROAD_FLUIDS", "AUTO_LOCKSMITH", "FIELD_AUTO_TECH",
+      "TOW_RECOVERY", "AUTO_LOGISTICS", "AUTO_CARE_FIELD", "AUTO_DETAILING_GLASS",
+      "AUTO_TRAILER_BOAT", "MOBILITY_BIKES_EV",
     ],
   },
+  {
+    id: "home",
+    label: "KUĆA",
+    hint: "Stan, kuća, lokal",
+    codes: [
+      "PLUMBING_SCHEDULED", "ELECTRICAL_SCHEDULED", "AC_SERVICE_INSTALL", "APPLIANCE_SERVICE",
+      "HANDYMAN", "WINDOWS_DOORS", "BLINDS_SCREENS", "PAINT_DRYWALL", "FLOORS_TILES",
+      "HOME_UPHOLSTERY", "HOME_SMALL_APPL", "HOME_GYM_EQUIPMENT", "HOME_GLASS_MIRRORS",
+      "IT_NETWORK", "SECURITY_SMART", "TECH_ANTENNA_SAT", "TECH_NETWORK_AUDIO",
+    ],
+  },
+  {
+    id: "yard",
+    label: "DVORIŠTE I EKSTERIJER",
+    hint: "Bašta, ograde, krov",
+    codes: ["YARD_GARDEN", "GARDEN_IRRIGATION", "WELDING_FIELD", "HOME_ROOF_GUTTERS"],
+  },
+  {
+    id: "clean",
+    label: "ČIŠĆENJE I ODRŽAVANJE",
+    hint: "Čišćenje, DDD, tekstil",
+    codes: ["CLEANING_DEEP", "PEST_CONTROL", "PET_SERVICES", "TEXTILE_SHOE_REPAIR"],
+  },
+  {
+    id: "move",
+    label: "SELIDBE I TRANSPORT",
+    hint: "Selidbe, događaji, nabavke",
+    codes: ["MOVING_HELP", "EVENT_AV_STAGE", "EVENT_FIELD_SUPPORT", "AUTO_LOGISTICS"],
+  },
 ];
+
+function MegaDomainIcon({ id }: { id: HomeMegaDomainId }) {
+  const props = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    "aria-hidden": true as const,
+  };
+  switch (id) {
+    case "urgent":
+      return (
+        <svg {...props}>
+          <path d="M12 3 4.5 19h15L12 3Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M12 10v4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="12" cy="17.2" r="1" fill="currentColor" />
+        </svg>
+      );
+    case "auto":
+      return (
+        <svg {...props}>
+          <path d="M4 16.5h16l-1.4-4.2a2 2 0 0 0-1.9-1.3H7.3a2 2 0 0 0-1.9 1.3L4 16.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="7.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="16.5" cy="17.8" r="1.6" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M7 11V8.8A2.8 2.8 0 0 1 9.8 6h4.4A2.8 2.8 0 0 1 17 8.8V11" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    case "home":
+      return (
+        <svg {...props}>
+          <path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5.2v-5.2H10.2V21H5a1 1 0 0 1-1-1v-9.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      );
+    case "yard":
+      return (
+        <svg {...props}>
+          <path d="M12 21V10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M12 11c-3.2-1.2-5.2-3.4-6-6 2.8.4 5 2 6 4.2 1-2.2 3.2-3.8 6-4.2-.8 2.6-2.8 4.8-6 6Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <path d="M7 21h10" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "clean":
+      return (
+        <svg {...props}>
+          <path d="M8 21h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+          <path d="M9.5 21V10.5A2.5 2.5 0 0 1 12 8a2.5 2.5 0 0 1 2.5 2.5V21" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M7 8.5c1.2-2.4 2.8-3.8 5-4.5 2.2.7 3.8 2.1 5 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case "move":
+      return (
+        <svg {...props}>
+          <rect x="3.5" y="8" width="11" height="9" rx="1.5" stroke="currentColor" strokeWidth="1.8" />
+          <path d="M14.5 11h3.2L20 13.4V17h-5.5" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="7.2" cy="17.8" r="1.5" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="16.8" cy="17.8" r="1.5" stroke="currentColor" strokeWidth="1.8" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
 
 function matchesCatalogQuery(query: string, ...parts: Array<string | null | undefined>) {
   const normalized = query.trim().toLowerCase();
@@ -1441,7 +1553,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [screen, setScreen] = useState<DriverScreen>("home");
   const [homeVerticalCode, setHomeVerticalCode] = useState<string>("");
   const [homeSearch, setHomeSearch] = useState("");
-  const [homeVerticalTab, setHomeVerticalTab] = useState<HomeVerticalTab>("urgent");
+  const [homeMegaDomain, setHomeMegaDomain] = useState<HomeMegaDomainId>("auto");
+  const [homeDomainsOpen, setHomeDomainsOpen] = useState(false);
+  const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
   const [category, setCategory] = useState<string>("");
   const [locationBusy, setLocationBusy] = useState(false);
   const [onboardingDone, setOnboardingDone] = useState(() => loadOnboardingDone());
@@ -1631,6 +1745,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }, [openRequests]);
 
   useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
+
+  useEffect(() => {
     setInboxPage(1);
   }, [openRequests.length, helperOnline, inboxKindFilter]);
 
@@ -1731,12 +1849,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const filteredVerticals = catalogVerticals.filter((item) =>
     verticalMatchesSearch(item, catalogJobs, homeSearch)
   );
-  const activeVerticalTab = HOME_VERTICAL_TABS.find((tab) => tab.id === homeVerticalTab) ?? HOME_VERTICAL_TABS[0];
-  const tabVerticals = filteredVerticals.filter((item) => activeVerticalTab.codes.includes(item.code));
-  const ungroupedVerticals = filteredVerticals.filter((item) =>
-    !HOME_VERTICAL_TABS.some((tab) => tab.codes.includes(item.code))
-  );
-  const visibleTabVerticals = [...tabVerticals, ...(homeVerticalTab === "scheduled" ? ungroupedVerticals : [])];
+  const activeMegaDomain = HOME_MEGA_DOMAINS.find((item) => item.id === homeMegaDomain) ?? HOME_MEGA_DOMAINS[1];
+  const homeRequestMode: RequestFlowMode = homeMegaDomain === "urgent" ? "urgent" : "scheduled";
+  const megaDomainCodes = new Set(activeMegaDomain.codes);
+  const visibleMegaVerticals = filteredVerticals.filter((item) => megaDomainCodes.has(item.code));
   const showVerticalSearchResults = homeSearch.trim().length > 0;
   const profileJobOptions = (() => {
     const filtered = jobsForVerticals(
@@ -2349,13 +2465,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }, [catalogJobs, profileCategories]);
 
   useEffect(() => {
-    if (!selectedProviderService || homeVerticalTab !== "scheduled") {
+    if (!selectedProviderService || homeRequestMode !== "scheduled") {
       setAvailableSlots([]);
       setSelectedSlot(null);
       return;
     }
     void refreshProviderSlots(selectedProviderService.provider.id);
-  }, [selectedProviderService?.provider.id, homeVerticalTab]);
+  }, [selectedProviderService?.provider.id, homeRequestMode]);
 
   useEffect(() => {
     if (!selectedProviderService || !category) {
@@ -2815,7 +2931,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     setAvailableSlots([]);
     setHomeVerticalCode("");
     setHomeSearch("");
-    setHomeVerticalTab("urgent");
+    setHomeMegaDomain("auto");
     setCategory("");
     setPaymentMethod("CASH");
     setPaymentStatus("none");
@@ -2866,7 +2982,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
   async function sendRequest(skipAuthCheck = false) {
     if (!selectedProviderService || !category) return;
-    const requiresSlot = homeVerticalTab === "scheduled";
+    const requiresSlot = homeRequestMode === "scheduled";
     if (requiresSlot && !selectedSlot) {
       toast.error("Izaberite termin za zakazanu uslugu.");
       return;
@@ -4225,8 +4341,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       <header className="topbar">
         <div className="topbar__inner">
           <button className="brand" onClick={() => { closeMobileNav(); goHome(); }} aria-label="Krećem početna">
-            <img className="brand-logo" src="/logo.webp" alt="Krećem" width={58} height={56} />
-            <span className="brand__text">Krećem</span>
+            <img className="brand-logo" src="/logo-main.webp" alt="Krećem" width={58} height={58} />
           </button>
 
           <nav className="top-nav" aria-label="Glavna navigacija">
@@ -4288,6 +4403,24 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 Odjava
               </button>
             )}
+            <button
+              type="button"
+              className="topbar-theme-btn"
+              aria-label={theme === "light" ? "Uključi tamnu temu" : "Uključi svetlu temu"}
+              title={theme === "light" ? "Tamna tema" : "Svetla tema"}
+              onClick={() => setTheme((current) => toggleTheme(current))}
+            >
+              {theme === "light" ? (
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M21 14.3A8.5 8.5 0 0 1 9.7 3 7 7 0 1 0 21 14.3Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="1.8" />
+                  <path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+              )}
+            </button>
             <button
               type="button"
               className={mobileNavOpen ? "topbar-menu-btn topbar-menu-btn--open" : "topbar-menu-btn"}
@@ -4363,26 +4496,78 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       )}
 
       {route === "home" && mode === "driver" && screen === "home" && (
-        <section className="home-hero home-hero--driver anim-enter">
+        <section className="home-hero home-hero--driver home-hero--catalog anim-enter">
           <div className="home-hero__glow" aria-hidden="true" />
           <div className="hero-orb hero-orb--one" />
           <div className="hero-orb hero-orb--two" />
-          <div className="hero-grid">
+          <div className="hero-grid hero-grid--catalog">
             <div className="hero-copy anim-enter anim-enter--delay-1">
-              <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
               <p className="hero-kicker">Lokalne usluge u Srbiji</p>
-              <h1>Mirna glava.<br /><em>Majstor stiže.</em></h1>
+              <h1>Mirna glava, <em>Usluga stiže</em></h1>
               <p className="hero-lead">
                 Izaberite uslugu, vidite majstore u okolini i pošaljite zahtev. Cena je poznata unapred.
               </p>
-              <ol className="hero-steps" aria-label="Kako funkcioniše">
-                <li><strong>1</strong><span>Delatnost</span></li>
-                <li><strong>2</strong><span>Posao</span></li>
-                <li><strong>3</strong><span>Majstor</span></li>
-              </ol>
+              <div className="hero-offer">
+                <p className="hero-offer__label">Šta nudimo</p>
+              <ul className="hero-highlights" aria-label="Šta nudimo">
+                <li>
+                  <span className="hero-highlights__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M4 7h16v3.2H4V7Zm0 6.8h10V17H4v-3.2Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                      <path d="M17.2 13.2 20 16l-2.8 2.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className="hero-highlights__copy">
+                    <strong>Cena unapred</strong>
+                    <span>Znate tačan iznos pre nego što majstor krene ka vama.</span>
+                  </span>
+                </li>
+                <li>
+                  <span className="hero-highlights__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <circle cx="12" cy="10" r="3.2" stroke="currentColor" strokeWidth="1.8" />
+                      <path d="M5.5 19c1.1-3.1 3.5-4.7 6.5-4.7s5.4 1.6 6.5 4.7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
+                    </svg>
+                  </span>
+                  <span className="hero-highlights__copy">
+                    <strong>Majstori u okolini</strong>
+                    <span>Samo kvalifikovani majstori blizu vas, sa ocenama klijenata.</span>
+                  </span>
+                </li>
+                <li>
+                  <span className="hero-highlights__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M12 21s6.5-4.4 6.5-10A6.5 6.5 0 0 0 12 4.5 6.5 6.5 0 0 0 5.5 11c0 5.6 6.5 10 6.5 10Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                      <circle cx="12" cy="11" r="2.2" stroke="currentColor" strokeWidth="1.8" />
+                    </svg>
+                  </span>
+                  <span className="hero-highlights__copy">
+                    <strong>Praćenje uživo</strong>
+                    <span>Pratite dolazak i status zahteva u realnom vremenu.</span>
+                  </span>
+                </li>
+                <li>
+                  <span className="hero-highlights__icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none">
+                      <path d="M12 3.5 4.8 6.8v4.7c0 4.6 3.1 8.1 7.2 9 4.1-.9 7.2-4.4 7.2-9V6.8L12 3.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                      <path d="m9.2 12 1.9 1.9 3.7-3.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className="hero-highlights__copy">
+                    <strong>Bez obaveze dok ne prihvati</strong>
+                    <span>Majstor mora da potvrdi zahtev pre nego što krene.</span>
+                  </span>
+                </li>
+              </ul>
+              <p className="hero-trust-line">
+                <span className="hero-trust-line__dot" aria-hidden="true" />
+                Dostupno 24/7 · Putna pomoć, kuća, dvorište i još usluga
+              </p>
+              </div>
             </div>
 
-            <div className="quick-request anim-enter anim-enter--delay-2" id="request-panel">
+            <div className="quick-request quick-request--home anim-enter anim-enter--delay-2" id="request-panel">
               <div className="quick-request__head">
                 <div>
                   <span className="form-kicker">Vaša lokacija</span>
@@ -4411,35 +4596,68 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               )}
 
               {!homeVertical && (
-                <>
+                <div className="home-catalog-body">
                   <p className="quick-request__title">Šta vam treba?</p>
-                  <label className="field home-search">
-                    <span className="sr-only">Pretraga delatnosti</span>
-                    <input
-                      value={homeSearch}
-                      onChange={(event) => setHomeSearch(event.target.value)}
-                      placeholder="Pretraži uslugu…"
-                      autoComplete="off"
-                    />
-                  </label>
+                  <div className="home-search-row">
+                    <div className="home-search home-search--inline">
+                      <label className="sr-only" htmlFor="home-service-search">Pretraga delatnosti</label>
+                      <input
+                        id="home-service-search"
+                        value={homeSearch}
+                        onChange={(event) => setHomeSearch(event.target.value)}
+                        placeholder="Pretraži uslugu…"
+                        autoComplete="off"
+                      />
+                      {homeSearch.trim() ? (
+                        <button
+                          type="button"
+                          className="home-search-clear"
+                          aria-label="Obriši pretragu"
+                          onClick={() => setHomeSearch("")}
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--primary home-search-go"
+                      onClick={() => {
+                        if (!homeSearch.trim()) return;
+                        const first = filteredVerticals[0];
+                        if (!first) return;
+                        setHomeVerticalCode(first.code);
+                        setHomeSearch("");
+                        setCategory("");
+                        setSelectedProviderService(null);
+                      }}
+                    >
+                      Traži
+                    </button>
+                  </div>
 
                   {showVerticalSearchResults ? (
                     filteredVerticals.length === 0 ? (
                       <div className="empty-state empty-state--actions">
                         <p>Nema delatnosti za „{homeSearch.trim()}“.</p>
-                        <button type="button" className="btn btn--ghost btn--sm" onClick={() => setHomeSearch("")}>
+                        <button
+                          type="button"
+                          className="btn btn--ghost btn--sm"
+                          onClick={() => setHomeSearch("")}
+                        >
                           Obriši pretragu
                         </button>
                       </div>
                     ) : (
-                      <div className="service-grid stagger-in" role="list">
+                      <div className="home-result-list" role="list">
                         {filteredVerticals.map((vertical) => {
                           const tileHint = verticalTileHint(vertical, catalogJobs, homeSearch);
+                          const jobCount = catalogJobs.filter((job) => job.verticalCode === vertical.code).length;
                           return (
                             <button
                               key={vertical.code}
                               type="button"
-                              className="service-tile"
+                              className="home-result-row"
                               role="listitem"
                               onClick={() => {
                                 setHomeVerticalCode(vertical.code);
@@ -4448,66 +4666,123 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                                 setSelectedProviderService(null);
                               }}
                             >
-                              <span className="service-tile__icon">
+                              <span className="home-result-row__icon">
                                 <VerticalServiceIcon code={vertical.code} />
                               </span>
-                              <span className="service-tile__copy">
+                              <span className="home-result-row__copy">
                                 <strong>{vertical.label}</strong>
                                 {tileHint ? <small>{tileHint}</small> : null}
                               </span>
+                              {jobCount > 0 && <em className="home-result-row__count">{jobCount}</em>}
+                              <span className="home-result-row__chevron" aria-hidden="true">›</span>
                             </button>
                           );
                         })}
                       </div>
                     )
                   ) : (
-                    <>
-                      <div className="service-tabs" role="tablist" aria-label="Grupe usluga">
-                        {HOME_VERTICAL_TABS.map((tab) => (
-                          <button
-                            key={tab.id}
-                            type="button"
-                            role="tab"
-                            aria-selected={homeVerticalTab === tab.id}
-                            className={homeVerticalTab === tab.id ? "service-tabs__btn service-tabs__btn--active" : "service-tabs__btn"}
-                            onClick={() => setHomeVerticalTab(tab.id)}
-                          >
-                            {tab.label}
-                          </button>
-                        ))}
+                    <div id="home-mega-menu" className="mega-menu" role="navigation" aria-label="Kategorije usluga">
+                      <aside
+                        className={homeDomainsOpen ? "mega-menu__domains mega-menu__domains--open" : "mega-menu__domains"}
+                        aria-label="Glavne kategorije"
+                      >
+                        <p className="mega-menu__section-label">Glavne kategorije</p>
+                        <button
+                          type="button"
+                          className={
+                            activeMegaDomain.tone === "urgent"
+                              ? "mega-menu__domains-toggle mega-menu__domains-toggle--urgent"
+                              : "mega-menu__domains-toggle"
+                          }
+                          aria-expanded={homeDomainsOpen}
+                          aria-controls="home-mega-domain-list"
+                          onClick={() => setHomeDomainsOpen((open) => !open)}
+                        >
+                          <span className="mega-menu__domain-icon">
+                            <MegaDomainIcon id={activeMegaDomain.id} />
+                          </span>
+                          <span className="mega-menu__domain-copy">
+                            <strong>{activeMegaDomain.label}</strong>
+                            <small>{activeMegaDomain.hint}</small>
+                          </span>
+                          <span className="mega-menu__domains-chevron" aria-hidden="true">
+                            {homeDomainsOpen ? "▴" : "▾"}
+                          </span>
+                        </button>
+                        <div id="home-mega-domain-list" className="mega-menu__domain-list" role="list">
+                          {HOME_MEGA_DOMAINS.map((domain) => {
+                            const active = homeMegaDomain === domain.id;
+                            return (
+                              <button
+                                key={domain.id}
+                                type="button"
+                                role="listitem"
+                                className={
+                                  active
+                                    ? domain.tone === "urgent"
+                                      ? "mega-menu__domain mega-menu__domain--active mega-menu__domain--urgent"
+                                      : "mega-menu__domain mega-menu__domain--active"
+                                    : domain.tone === "urgent"
+                                      ? "mega-menu__domain mega-menu__domain--urgent"
+                                      : "mega-menu__domain"
+                                }
+                                onClick={() => {
+                                  setHomeMegaDomain(domain.id);
+                                  setHomeDomainsOpen(false);
+                                }}
+                              >
+                                <span className="mega-menu__domain-icon">
+                                  <MegaDomainIcon id={domain.id} />
+                                </span>
+                                <span className="mega-menu__domain-copy">
+                                  <strong>{domain.label}</strong>
+                                  <small>{domain.hint}</small>
+                                </span>
+                                {active && <span className="mega-menu__domain-arrow" aria-hidden="true">›</span>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </aside>
+                      <div className="mega-menu__panel" aria-label={`${activeMegaDomain.label} — podkategorije`}>
+                        <p className="mega-menu__section-label">{activeMegaDomain.label} — Podkategorije</p>
+                        {visibleMegaVerticals.length === 0 ? (
+                          <div className="empty-state empty-state--actions">
+                            <p>Nema usluga u ovoj kategoriji.</p>
+                          </div>
+                        ) : (
+                          <div className="mega-menu__grid" role="list">
+                            {visibleMegaVerticals.map((vertical) => {
+                              const jobCount = catalogJobs.filter((job) => job.verticalCode === vertical.code).length;
+                              return (
+                                <button
+                                  key={vertical.code}
+                                  type="button"
+                                  className="mega-menu__card"
+                                  role="listitem"
+                                  onClick={() => {
+                                    setHomeVerticalCode(vertical.code);
+                                    setCategory("");
+                                    setSelectedProviderService(null);
+                                  }}
+                                >
+                                  <span className="mega-menu__card-icon">
+                                    <VerticalServiceIcon code={vertical.code} />
+                                  </span>
+                                  <span className="mega-menu__card-copy">
+                                    <strong>{vertical.label}</strong>
+                                    {vertical.hint ? <small>{vertical.hint}</small> : null}
+                                    {jobCount > 0 ? <em>{jobCount} usluga</em> : null}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
-                      {visibleTabVerticals.length === 0 ? (
-                        <div className="empty-state empty-state--actions">
-                          <p>Nema usluga u ovoj grupi.</p>
-                        </div>
-                      ) : (
-                        <div className="service-grid stagger-in" key={homeVerticalTab} role="list">
-                          {visibleTabVerticals.map((vertical) => (
-                            <button
-                              key={vertical.code}
-                              type="button"
-                              className="service-tile"
-                              role="listitem"
-                              onClick={() => {
-                                setHomeVerticalCode(vertical.code);
-                                setCategory("");
-                                setSelectedProviderService(null);
-                              }}
-                            >
-                              <span className="service-tile__icon">
-                                <VerticalServiceIcon code={vertical.code} />
-                              </span>
-                              <span className="service-tile__copy">
-                                <strong>{vertical.label}</strong>
-                                {vertical.hint ? <small>{vertical.hint}</small> : null}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </>
+                    </div>
                   )}
-                </>
+                </div>
               )}
 
               {homeVertical && (
@@ -4564,22 +4839,28 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       </div>
                     </div>
                   ) : (
-                    <div className="job-chip-rail stagger-in" role="list">
-                      {homeJobs.map((item) => (
-                        <button
-                          key={item.value}
-                          type="button"
-                          role="listitem"
-                          className={category === item.value || category === item.code ? "job-chip job-chip--active" : "job-chip"}
-                          onClick={() => {
-                            setCategory(item.value);
-                            setSelectedProviderService(null);
-                          }}
-                        >
-                          <strong>{item.label}</strong>
-                          <small>{item.hint}</small>
-                        </button>
-                      ))}
+                    <div className="job-row-list stagger-in" role="list">
+                      {homeJobs.map((item) => {
+                        const active = category === item.value || category === item.code;
+                        return (
+                          <button
+                            key={item.value}
+                            type="button"
+                            role="listitem"
+                            className={active ? "job-row job-row--active" : "job-row"}
+                            onClick={() => {
+                              setCategory(item.value);
+                              setSelectedProviderService(null);
+                            }}
+                          >
+                            <span className="job-row__copy">
+                              <strong>{item.label}</strong>
+                              {item.hint ? <small>{item.hint}</small> : null}
+                            </span>
+                            <span className="job-row__mark" aria-hidden="true">{active ? "✓" : "›"}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </>
@@ -4610,15 +4891,6 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               )}
               <p className="secure-note">Majstor mora da prihvati zahtev pre nego što krene ka vama.</p>
             </div>
-          </div>
-          <div className="trust-strip" aria-label="Zašto Krećem">
-            <span>Jednostavno</span>
-            <i aria-hidden="true" />
-            <span>Provereno</span>
-            <i aria-hidden="true" />
-            <span>Transparentno</span>
-            <i aria-hidden="true" />
-            <span>Na licu mesta</span>
           </div>
         </section>
       )}
@@ -4941,7 +5213,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               )}
             </div>
 
-            {homeVerticalTab === "scheduled" && (
+            {homeRequestMode === "scheduled" && (
               <div className="schedule-picker">
                 <span className="form-kicker">Termin</span>
                 <p className="note">Izaberite slobodan termin u naredne dve nedelje.</p>
@@ -5005,11 +5277,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 ref={sendRequestButtonRef}
                 className="btn btn--primary btn--block"
                 onClick={() => void sendRequest()}
-                disabled={loading || (homeVerticalTab === "scheduled" && !selectedSlot)}
+                disabled={loading || (homeRequestMode === "scheduled" && !selectedSlot)}
               >
                 {loading
                   ? "Šaljem zahtev..."
-                  : homeVerticalTab === "scheduled"
+                  : homeRequestMode === "scheduled"
                     ? "Zakaži termin"
                     : "Pošalji zahtev"}
               </button>
@@ -5025,7 +5297,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <div className="hero-orb hero-orb--two" />
           <div className="hero-grid hero-grid--helper">
             <div className="hero-copy anim-enter anim-enter--delay-1">
-              <img className="hero-brand-logo" src="/logo.webp" alt="Krećem" width={132} height={128} />
+              <img className="hero-brand-logo" src="/logo-main.webp" alt="Krećem" width={132} height={132} />
               <p className="hero-kicker">Za majstore i pružaoce usluga</p>
               <h1>Vaš zanat.<br /><em>Vaša zona.</em></h1>
               <p className="hero-lead">
@@ -5193,7 +5465,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <div className="hero-orb hero-orb--two" />
 
           <header className="about-hero">
-            <img className="about-logo" src="/logo.webp" alt="Krećem — majstori i lokalne usluge" width={152} height={148} />
+            <img className="about-logo" src="/logo-main.webp" alt="Krećem — majstori i lokalne usluge" width={152} height={152} />
             <p className="hero-kicker">O projektu</p>
             <h1>Majstori kad treba</h1>
             <p className="hero-lead">
@@ -5411,7 +5683,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           <div className="hero-orb hero-orb--two" />
 
           <header className="about-hero">
-            <img className="about-logo about-logo--sm" src="/logo.webp" alt="Krećem" width={100} height={96} />
+            <img className="about-logo about-logo--sm" src="/logo-main.webp" alt="Krećem" width={100} height={100} />
             <p className="hero-kicker">Privatnost</p>
             <h1>Kolačići</h1>
             <p className="hero-lead">
@@ -7746,7 +8018,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         <footer className="site-footer">
           <div className="site-footer__inner">
             <div className="site-footer__brand">
-              <img src="/logo.webp" alt="" width={40} height={38} />
+              <img className="site-footer__logo" src="/logo-main.webp" alt="" width={40} height={40} />
               <div>
                 <strong>Krećem</strong>
                 <span>Lokalne usluge u Srbiji</span>
@@ -7767,7 +8039,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
       {cookieConsent === null && (
         <aside className="cookie-banner" role="dialog" aria-label="Saglasnost za kolačiće">
-          <img className="cookie-banner__logo" src="/logo.webp" alt="" width={50} height={48} />
+          <img className="cookie-banner__logo" src="/logo-main.webp" alt="" width={50} height={50} />
           <div className="cookie-banner__copy">
             <strong>Kolačići na Krećem</strong>
             <p>

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="sr-Latn">
+<html lang="sr-Latn" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
@@ -9,8 +9,19 @@
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="bingbot" content="index, follow" />
-    <meta name="theme-color" content="#0a0f1e" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#FFF7F0" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem("krecem.theme");
+          if (theme !== "light" && theme !== "dark") theme = "light";
+          document.documentElement.setAttribute("data-theme", theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute("content", theme === "dark" ? "#0a0f1e" : "#FFF7F0");
+        } catch (e) {}
+      })();
+    </script>
     <meta name="author" content="Krećem" />
     <meta name="application-name" content="Krećem" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -28,8 +39,8 @@
     <link rel="alternate" hrefLang="sr" href="https://krecem.rs/" />
     <link rel="alternate" hrefLang="x-default" href="https://krecem.rs/" />
 
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="icon" href="/logo.png" type="image/png" sizes="512x512" />
+    <link rel="icon" href="/favicon-64.png" type="image/png" sizes="64x64" />
+    <link rel="icon" href="/logo.png" type="image/png" sizes="1024x1024" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
@@ -77,8 +88,8 @@
             "logo": {
               "@type": "ImageObject",
               "url": "https://krecem.rs/logo.png",
-              "width": 981,
-              "height": 948
+              "width": 1024,
+              "height": 1024
             },
             "image": "https://krecem.rs/og-image.jpg",
             "description": "Platforma koja povezuje klijente sa majstorima i lokalnim uslugama u Srbiji.",

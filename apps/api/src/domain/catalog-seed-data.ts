@@ -50,6 +50,26 @@ export const SEED_VERTICALS: SeedVertical[] = [
   { code: "YARD_GARDEN", label: "Dvorište, košenje i baštovanstvo", hint: "Košenje, orezivanje, sneg", sortOrder: 360 },
   { code: "PEST_CONTROL", label: "Dezinsekcija i deratizacija (DDD)", hint: "Ose, bube, glodari", sortOrder: 370 },
   { code: "PET_SERVICES", label: "Usluge za kućne ljubimce", hint: "Prevoz, šetanje, obilazak", sortOrder: 380 },
+
+  // Nišne delatnosti — hitno / terensko
+  { code: "MOBILITY_BIKES_EV", label: "Bicikli, e-bicikli i e-trotineti", hint: "Gume, kočnice, baterije na adresi", sortOrder: 140 },
+  { code: "HOME_GARAGE_GATES", label: "Garažna vrata, kapije i rampe", hint: "Motori, daljinci, opruge", sortOrder: 150 },
+  { code: "HOME_SOLAR_BACKUP", label: "Agregati, solari i EV punjači", hint: "Wallbox, agregat, UPS, inverter", sortOrder: 160 },
+  { code: "HOME_ROOF_GUTTERS", label: "Krovovi, oluci i dimnjaci", hint: "Prokišnjavanje, oluci, crep", sortOrder: 170 },
+
+  // Nišne delatnosti — zakazano
+  { code: "AUTO_TRAILER_BOAT", label: "Prikolice, kamp vozila i čamci", hint: "Kuka, gume, vanbrodski motori", sortOrder: 390 },
+  { code: "AUTO_DETAILING_GLASS", label: "Auto-stakla, poliranje i oprema", hint: "Šoferke, farovi, parking senzori", sortOrder: 400 },
+  { code: "HOME_UPHOLSTERY", label: "Tapetarija, koža i restauracija", hint: "Koža, federi, sundjer na licu mesta", sortOrder: 410 },
+  { code: "HOME_SMALL_APPL", label: "Kafe aparati i mali kućni aparati", hint: "Espresso, usisivači, mikrotalasne", sortOrder: 420 },
+  { code: "HOME_GYM_EQUIPMENT", label: "Servis kućnih sprava i traka", hint: "Trake, sobni bicikli, montaža", sortOrder: 430 },
+  { code: "HOME_GLASS_MIRRORS", label: "Staklarija i ogledala na terenu", hint: "Staklo, ogledala, tuš kabine", sortOrder: 440 },
+  { code: "GARDEN_IRRIGATION", label: "Navodnjavanje, pumpe i bazeni", hint: "Hidrofor, prskalice, filter bazena", sortOrder: 450 },
+  { code: "TECH_ANTENNA_SAT", label: "Antene, sateliti i TV signal", hint: "Antene, DVB-T2, pojačivači", sortOrder: 460 },
+  { code: "TECH_NETWORK_AUDIO", label: "Mreže, audio/video i pametni dom", hint: "Wi-Fi, soundbar, bekap podataka", sortOrder: 470 },
+  { code: "EVENT_AV_STAGE", label: "Ozvučenje, rasveta i događaji", hint: "Ozvučenje, projektori, šatori", sortOrder: 480 },
+  { code: "EVENT_FIELD_SUPPORT", label: "Terenska podrška i hitne nabavke", hint: "Dostava opreme, runner na terenu", sortOrder: 490 },
+  { code: "TEXTILE_SHOE_REPAIR", label: "Brze popravke garderobe i obuće", hint: "Rajsferšlus, đon, skraćivanje", sortOrder: 500 },
 ];
 
 export const URGENT_VERTICAL_CODES = SEED_VERTICALS
@@ -176,4 +196,64 @@ export const SEED_JOB_TYPES: SeedJobType[] = [
 
   { verticalCode: "PET_SERVICES", code: "PET_VET_TRANSPORT", label: "Hitni prevoz ljubimca kod veterinara", hint: "Prevoz do veterinara", sortOrder: 10 },
   { verticalCode: "PET_SERVICES", code: "PET_WALK_CHECKIN", label: "Hitno šetanje ili obilazak ljubimca", hint: "Šetanje / obilazak", sortOrder: 20 },
+
+  { verticalCode: "MOBILITY_BIKES_EV", code: "BIKE_TIRE_PATCH", label: "Zamena/krpljenje gume na biciklu ili e-trotinetu", hint: "Terenska zamena gume", sortOrder: 10 },
+  { verticalCode: "MOBILITY_BIKES_EV", code: "BIKE_BRAKE_GEAR", label: "Podešavanje kočnica, lanca i menjača na adresi", hint: "Štelovanje i podmazivanje", sortOrder: 20 },
+  { verticalCode: "MOBILITY_BIKES_EV", code: "BIKE_ESCOOTER_DIAG", label: "Dijagnostika baterije ili kontrolera e-trotineta", hint: "Baterija / kontroler", sortOrder: 30 },
+
+  { verticalCode: "HOME_GARAGE_GATES", code: "GATE_MOTOR_STUCK", label: "Hitna deblokada i popravka motora kapije", hint: "Klizna / krilna kapija", sortOrder: 10 },
+  { verticalCode: "HOME_GARAGE_GATES", code: "GATE_GARAGE_SPRING", label: "Zamena puknute opruge ili sajle garažnih vrata", hint: "Rolo / segmentna vrata", sortOrder: 20 },
+  { verticalCode: "HOME_GARAGE_GATES", code: "GATE_REMOTE_CODE", label: "Kodiranje novog daljinskog upravljača ili fotoćelija", hint: "Daljinac i senzori", sortOrder: 30 },
+
+  { verticalCode: "HOME_SOLAR_BACKUP", code: "SOLAR_EV_CHARGER", label: "Montaža ili provera kućnog EV punjača (wallbox)", hint: "Wallbox i zaštite", sortOrder: 10 },
+  { verticalCode: "HOME_SOLAR_BACKUP", code: "SOLAR_GENERATOR_FIX", label: "Hitni servis agregata za struju na adresi", hint: "Paljenje / napon", sortOrder: 20 },
+  { verticalCode: "HOME_SOLAR_BACKUP", code: "SOLAR_INVERTER_CHECK", label: "Dijagnostika solarnog invertera ili UPS sistema", hint: "Inverter / UPS / baterije", sortOrder: 30 },
+
+  { verticalCode: "HOME_ROOF_GUTTERS", code: "ROOF_LEAK_PATCH", label: "Hitno zaustavljanje prokišnjavanja krova/terase", hint: "Privremena ili trajna sanacija", sortOrder: 10 },
+  { verticalCode: "HOME_ROOF_GUTTERS", code: "ROOF_TILE_SWAP", label: "Zamena polomljenog crepa ili limarije", hint: "Crep / opšivka", sortOrder: 20 },
+  { verticalCode: "HOME_ROOF_GUTTERS", code: "ROOF_GUTTER_CLEAN", label: "Čišćenje zapušenih oluka i spuštanja", hint: "Lišće i prljavština", sortOrder: 30 },
+  { verticalCode: "HOME_ROOF_GUTTERS", code: "ROOF_CHIMNEY_CHECK", label: "Provera i čišćenje dimnjaka / ventilacije", hint: "Dimovodni kanal", sortOrder: 40 },
+
+  { verticalCode: "AUTO_TRAILER_BOAT", code: "TRL_LIGHT_WIRING", label: "Popravka struje i utičnice na auto-prikolici", hint: "7/13-pinski konektor", sortOrder: 10 },
+  { verticalCode: "AUTO_TRAILER_BOAT", code: "TRL_CAMPER_FIX", label: "Hitna popravka kamp-prikolice (voda/struja/tenda)", hint: "Curenje, pumpa, brava", sortOrder: 20 },
+  { verticalCode: "AUTO_TRAILER_BOAT", code: "BOAT_OUTBOARD_START", label: "Terenska provera i paljenje vanbrodskog motora", hint: "Svećice, gorivo, akumulator", sortOrder: 30 },
+
+  { verticalCode: "AUTO_DETAILING_GLASS", code: "AUTO_GLASS_TAPE_SEAL", label: "Hitno zaštitno lepljenje razbijenog bočnog/zadnjeg stakla", hint: "Zaštita do servisa", sortOrder: 10 },
+  { verticalCode: "AUTO_DETAILING_GLASS", code: "AUTO_PARK_SENSORS", label: "Dijagnostika ili zamena parking senzora / kamere", hint: "Senzor / rikverc kamera", sortOrder: 20 },
+  { verticalCode: "AUTO_DETAILING_GLASS", code: "AUTO_HEADLIGHT_CERAMIC", label: "Poliranje i UV/keramička zaštita farova", hint: "Oba fara na adresi", sortOrder: 30 },
+
+  { verticalCode: "HOME_UPHOLSTERY", code: "UPH_LEATHER_PATCH", label: "Popravka pocepane kože ili eko-kože na nameštaju", hint: "Garniture i auto-sedišta", sortOrder: 10 },
+  { verticalCode: "HOME_UPHOLSTERY", code: "UPH_SPRING_FRAME", label: "Popravka puknutog rama ili federa na kauču", hint: "Bez odnošenja iz stana", sortOrder: 20 },
+  { verticalCode: "HOME_UPHOLSTERY", code: "UPH_CHAIR_RECOVER", label: "Presvlačenje trpezarijskih ili kancelarijskih stolica", hint: "Mebl / sundjer", sortOrder: 30 },
+
+  { verticalCode: "HOME_SMALL_APPL", code: "SMALL_COFFEE_DESCALE", label: "Servis i dekalcifikacija espresso aparata", hint: "Kamenac, pumpe, gumice", sortOrder: 10 },
+  { verticalCode: "HOME_SMALL_APPL", code: "SMALL_VACUUM_FIX", label: "Popravka usisivača ili robot-usisivača", hint: "Motor, kabl, senzor", sortOrder: 20 },
+  { verticalCode: "HOME_SMALL_APPL", code: "SMALL_MICROWAVE_FIX", label: "Popravka mikrotalasne rerne", hint: "Osigurač, tanjir, prekidač", sortOrder: 30 },
+
+  { verticalCode: "HOME_GYM_EQUIPMENT", code: "GYM_TREADMILL_FIX", label: "Servis i centriranje trake za trčanje", hint: "Pojas, motor, elektronika", sortOrder: 10 },
+  { verticalCode: "HOME_GYM_EQUIPMENT", code: "GYM_ASSEMBLE", label: "Montaža kućne teretane, benč klupe ili sobnog bicikla", hint: "Sklapanje i nivelisanje", sortOrder: 20 },
+
+  { verticalCode: "HOME_GLASS_MIRRORS", code: "GLASS_BROKEN_WINDOW", label: "Hitno zatvaranje ili zamena polomljenog stakla", hint: "Prozor / vrata", sortOrder: 10 },
+  { verticalCode: "HOME_GLASS_MIRRORS", code: "GLASS_MIRROR_MOUNT", label: "Izrada i lepljenje ogledala po meri", hint: "Kupatilo / zid", sortOrder: 20 },
+  { verticalCode: "HOME_GLASS_MIRRORS", code: "GLASS_SHOWER_SEAL", label: "Zamena dihtunga i štelovanje staklene tuš kabine", hint: "Curenje oko vrata", sortOrder: 30 },
+
+  { verticalCode: "GARDEN_IRRIGATION", code: "IRRIG_PUMP_HYDROPHORE", label: "Popravka hidrofora, pumpe za vodu ili pritiska", hint: "Tlačni prekidač / membrana", sortOrder: 10 },
+  { verticalCode: "GARDEN_IRRIGATION", code: "IRRIG_SPRINKLER_FIX", label: "Popravka sistema kap po kap i prskalica", hint: "Spojnice i creva", sortOrder: 20 },
+  { verticalCode: "GARDEN_IRRIGATION", code: "POOL_FILTER_CLEAN", label: "Čišćenje i puštanje u rad bazenske pumpe/filtera", hint: "Kućni bazen", sortOrder: 30 },
+
+  { verticalCode: "TECH_ANTENNA_SAT", code: "ANT_DISH_ALIGN", label: "Štelovanje satelitske ili zemaljske antene", hint: "Posle vetra / signal", sortOrder: 10 },
+  { verticalCode: "TECH_ANTENNA_SAT", code: "ANT_COAX_FIX", label: "Zamena koaksijalnog kabla ili konektora", hint: "Spoj i pojačivač", sortOrder: 20 },
+
+  { verticalCode: "TECH_NETWORK_AUDIO", code: "TECH_AUDIO_TV_SETUP", label: "Povezivanje soundbara, AV risivera i kućnog bioskopa", hint: "Kabliranje i sinhronizacija", sortOrder: 10 },
+  { verticalCode: "TECH_NETWORK_AUDIO", code: "TECH_ROUTER_EXTENDER", label: "Postavljanje Wi-Fi repeater-a / access point-a", hint: "Mrtve zone interneta", sortOrder: 20 },
+  { verticalCode: "TECH_NETWORK_AUDIO", code: "TECH_DATA_BACKUP", label: "Hitno prebacivanje i bekap važnih podataka", hint: "Disk / laptop", sortOrder: 30 },
+
+  { verticalCode: "EVENT_AV_STAGE", code: "EVT_AUDIO_SETUP", label: "Hitna postavka ozvučenja, miksete i mikrofona", hint: "Proslava / prezentacija", sortOrder: 10 },
+  { verticalCode: "EVENT_AV_STAGE", code: "EVT_TENT_TABLES", label: "Brza montaža pagode, šatora, stolova i rasvete", hint: "Dvorišni događaji", sortOrder: 20 },
+
+  { verticalCode: "EVENT_FIELD_SUPPORT", code: "FIELD_URGENT_PICKUP", label: "Hitno preuzimanje i dostava pošiljke na lokaciji", hint: "Oprema / paket na ruke", sortOrder: 10 },
+  { verticalCode: "EVENT_FIELD_SUPPORT", code: "FIELD_EVENT_RUNNER", label: "Terenski pomagač za nabavku i sitne poslove (po satu)", hint: "Nabavka tokom rada", sortOrder: 20 },
+
+  { verticalCode: "TEXTILE_SHOE_REPAIR", code: "TEX_PICKUP_TAILOR", label: "Preuzimanje i hitno skraćivanje / zamena rajsferšlusa", hint: "Krojačka popravka + dostava", sortOrder: 10 },
+  { verticalCode: "TEXTILE_SHOE_REPAIR", code: "TEX_SHOE_EXPRESS", label: "Preuzimanje i popravka obuće / torbe", hint: "Đon, flekice, kopče", sortOrder: 20 },
 ];

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ListFilterBar, ListPager, paginateItems } from "./listPager";
+import { applyTheme, loadTheme, toggleTheme, type AppTheme } from "./theme";
 import { useToast } from "./toast";
 
 const API_URL =
@@ -187,6 +188,11 @@ export default function AdminApp() {
     hint: "",
     sortOrder: "10",
   });
+  const [theme, setTheme] = useState<AppTheme>(() => loadTheme());
+
+  useEffect(() => {
+    applyTheme(theme);
+  }, [theme]);
 
   const adminHeaders = useMemo(() => {
     const headers: Record<string, string> = {
@@ -545,11 +551,30 @@ export default function AdminApp() {
           <div className="admin-topbar__inner">
             <div className="admin-topbar__brand">
               <button type="button" className="brand brand--admin" onClick={() => navigate("/")}>
-                <img className="brand-logo" src="/logo.webp" alt="Krećem" width={36} height={34} />
-                <span className="brand__text">Krećem</span>
+                <img className="brand-logo" src="/logo-main.webp" alt="Krećem" width={36} height={36} />
               </button>
               <span className="admin-topbar__divider" aria-hidden="true" />
               <span className="admin-topbar__label">Administracija</span>
+            </div>
+            <div className="admin-topbar__actions">
+              <button
+                type="button"
+                className="topbar-theme-btn"
+                aria-label={theme === "light" ? "Uključi tamnu temu" : "Uključi svetlu temu"}
+                title={theme === "light" ? "Tamna tema" : "Svetla tema"}
+                onClick={() => setTheme((current) => toggleTheme(current))}
+              >
+                {theme === "light" ? (
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M21 14.3A8.5 8.5 0 0 1 9.7 3 7 7 0 1 0 21 14.3Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                  </svg>
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="1.8" />
+                    <path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                  </svg>
+                )}
+              </button>
             </div>
           </div>
         </header>
@@ -583,13 +608,30 @@ export default function AdminApp() {
         <div className="admin-topbar__inner">
           <div className="admin-topbar__brand">
             <button type="button" className="brand brand--admin" onClick={() => navigate("/")}>
-              <img className="brand-logo" src="/logo.webp" alt="Krećem" width={36} height={34} />
-              <span className="brand__text">Krećem</span>
+              <img className="brand-logo" src="/logo-main.webp" alt="Krećem" width={36} height={36} />
             </button>
             <span className="admin-topbar__divider" aria-hidden="true" />
             <span className="admin-topbar__label">Administracija</span>
           </div>
           <div className="admin-topbar__actions">
+            <button
+              type="button"
+              className="topbar-theme-btn"
+              aria-label={theme === "light" ? "Uključi tamnu temu" : "Uključi svetlu temu"}
+              title={theme === "light" ? "Tamna tema" : "Svetla tema"}
+              onClick={() => setTheme((current) => toggleTheme(current))}
+            >
+              {theme === "light" ? (
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M21 14.3A8.5 8.5 0 0 1 9.7 3 7 7 0 1 0 21 14.3Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="1.8" />
+                  <path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.4 5.4l1.6 1.6M17 17l1.6 1.6M18.6 5.4 17 7M7 17l-1.6 1.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                </svg>
+              )}
+            </button>
             <button
               type="button"
               className="icon-button"
