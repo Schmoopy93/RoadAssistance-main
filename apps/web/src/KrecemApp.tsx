@@ -1370,6 +1370,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [customerOtpBusy, setCustomerOtpBusy] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [pendingSendAfterAuth, setPendingSendAfterAuth] = useState(false);
+  const customerOtpOpenedAtRef = useRef(0);
   const [rating, setRating] = useState(0);
   const [ratingPersisted, setRatingPersisted] = useState(false);
   const [completedAmount, setCompletedAmount] = useState(0);
@@ -1621,12 +1622,17 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   useEffect(() => {
     const confirmOpen = route === "home" && screen === "home" && Boolean(selectedProviderService);
     const providersOpen = route === "home" && screen === "home" && Boolean(category) && !selectedProviderService;
-    if (!confirmOpen && !providersOpen) return;
+    if (!confirmOpen && !providersOpen && !customerOtpOpen) return;
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || loading) return;
+      if (event.key !== "Escape" || loading || customerOtpBusy) return;
+      if (customerOtpOpen) {
+        setCustomerOtpOpen(false);
+        setPendingSendAfterAuth(false);
+        return;
+      }
       if (confirmOpen) {
         setSelectedProviderService(null);
         return;
@@ -1635,6 +1641,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     const focusTimer = window.setTimeout(() => {
+      if (customerOtpOpen) return;
       if (confirmOpen) sendRequestButtonRef.current?.focus();
     }, 0);
 
@@ -1643,7 +1650,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       window.removeEventListener("keydown", onKeyDown);
       window.clearTimeout(focusTimer);
     };
-  }, [route, screen, selectedProviderService, category, loading]);
+  }, [route, screen, selectedProviderService, category, loading, customerOtpOpen, customerOtpBusy]);
 
   useEffect(() => {
     const seo = ROUTE_SEO[route] ?? ROUTE_SEO.home;
@@ -2602,6 +2609,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       toast.error("Izaberite termin za zakazanu uslugu.");
       return;
     }
+    if (!skipAuthCheck) {
+      const session = customerUser ?? await refreshCustomerSession();
+      if (!session) {
+        setPendingSendAfterAuth(true);
+        setCustomerOtpStep("phone");
+        customerOtpOpenedAtRef.current = Date.now();
+        setCustomerOtpOpen(true);
+        return;
+      }
+    }
     if (intakePhotos.length < 1) {
       toast.error("Dodajte bar jednu fotografiju kvara.");
       return;
@@ -2610,15 +2627,6 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       if (question.required === false) continue;
       if (!String(intakeAnswers[question.id] ?? "").trim()) {
         toast.error(`Odgovorite: ${question.label}`);
-        return;
-      }
-    }
-    if (!skipAuthCheck) {
-      const session = customerUser ?? await refreshCustomerSession();
-      if (!session) {
-        setPendingSendAfterAuth(true);
-        setCustomerOtpOpen(true);
-        setCustomerOtpStep("phone");
         return;
       }
     }
@@ -5039,7 +5047,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         </section>
       )}
 
-      <main className={`shell shell--${mode}${helperScreen === "auth" || route === "about" || route === "cookies" ? " shell--plain" : ""}`}>
+      <main
+        className={`shell shell--${mode}${
+          route === "about" ||
+          route === "cookies" ||
+          (mode === "helper" && helperScreen === "auth") ||
+          (mode === "driver" && screen === "home")
+            ? " shell--plain"
+            : ""
+        }`}
+      >
 
         {mode === "driver" && screen === "quote" && quote && (
           <section className="panel panel--narrow">
@@ -5067,98 +5084,6 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             </button>
             <button className="btn btn--ghost btn--block" onClick={() => setScreen("home")}>Otkaži</button>
           </section>
-        )}
-
-        {customerOtpOpen && (
-          <div
-            className="request-modal-backdrop"
-            role="presentation"
-            onClick={() => {
-              if (customerOtpBusy) return;
-              setCustomerOtpOpen(false);
-              setPendingSendAfterAuth(false);
-            }}
-          >
-            <section
-              className="request-modal anim-pop"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Prijava SMS kodom"
-              onClick={(event) => event.stopPropagation()}
-            >
-              <div className="request-modal__head request-modal__head--bar">
-                <div>
-                  <h2>Prijava</h2>
-                  <p>Potvrdite broj telefona da biste poslali zahtev.</p>
-                </div>
-                <button
-                  type="button"
-                  className="icon-button request-modal__close"
-                  aria-label="Zatvori"
-                  disabled={customerOtpBusy}
-                  onClick={() => {
-                    setCustomerOtpOpen(false);
-                    setPendingSendAfterAuth(false);
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-              {customerOtpStep === "phone" ? (
-                <label className="field">
-                  <span>Telefon</span>
-                  <input
-                    value={customerPhone}
-                    onChange={(event) => setCustomerPhone(event.target.value)}
-                    placeholder="06x xxx xxxx"
-                    autoComplete="tel"
-                  />
-                </label>
-              ) : (
-                <label className="field">
-                  <span>SMS kod</span>
-                  <input
-                    value={customerOtpCode}
-                    onChange={(event) => setCustomerOtpCode(event.target.value)}
-                    placeholder="6 cifara"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                  />
-                </label>
-              )}
-              <div className="request-modal__actions">
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  onClick={() => {
-                    setCustomerOtpOpen(false);
-                    setPendingSendAfterAuth(false);
-                  }}
-                >
-                  Otkaži
-                </button>
-                {customerOtpStep === "phone" ? (
-                  <button
-                    type="button"
-                    className="btn btn--primary"
-                    disabled={customerOtpBusy || !customerPhone.trim()}
-                    onClick={() => void sendCustomerOtp()}
-                  >
-                    {customerOtpBusy ? "Šaljem…" : "Pošalji kod"}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn--primary"
-                    disabled={customerOtpBusy || customerOtpCode.trim().length < 4}
-                    onClick={() => void verifyCustomerOtp()}
-                  >
-                    {customerOtpBusy ? "Proveravam…" : "Potvrdi"}
-                  </button>
-                )}
-              </div>
-            </section>
-          </div>
         )}
 
         {mode === "driver" && screen === "waiting" && (
@@ -6653,6 +6578,102 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         )}
       </main>
 
+      {customerOtpOpen && createPortal(
+        <div
+          className="request-modal-backdrop customer-otp-backdrop"
+          role="presentation"
+          onPointerDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (customerOtpBusy) return;
+            if (Date.now() - customerOtpOpenedAtRef.current < 600) return;
+            setCustomerOtpOpen(false);
+            setPendingSendAfterAuth(false);
+          }}
+        >
+          <section
+            className="request-modal customer-otp-modal anim-pop"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Prijava SMS kodom"
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <div className="request-modal__head request-modal__head--bar">
+              <div>
+                <h2>Prijava</h2>
+                <p>Potvrdite broj telefona da biste poslali zahtev.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-button request-modal__close"
+                aria-label="Zatvori"
+                disabled={customerOtpBusy}
+                onClick={() => {
+                  setCustomerOtpOpen(false);
+                  setPendingSendAfterAuth(false);
+                }}
+              >
+                ×
+              </button>
+            </div>
+            {customerOtpStep === "phone" ? (
+              <label className="field">
+                <span>Telefon</span>
+                <input
+                  value={customerPhone}
+                  onChange={(event) => setCustomerPhone(event.target.value)}
+                  placeholder="06x xxx xxxx"
+                  autoComplete="tel"
+                  inputMode="tel"
+                />
+              </label>
+            ) : (
+              <label className="field">
+                <span>SMS kod</span>
+                <input
+                  value={customerOtpCode}
+                  onChange={(event) => setCustomerOtpCode(event.target.value)}
+                  placeholder="6 cifara"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                />
+              </label>
+            )}
+            <div className="request-modal__actions">
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => {
+                  setCustomerOtpOpen(false);
+                  setPendingSendAfterAuth(false);
+                }}
+              >
+                Otkaži
+              </button>
+              {customerOtpStep === "phone" ? (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={customerOtpBusy || !customerPhone.trim()}
+                  onClick={() => void sendCustomerOtp()}
+                >
+                  {customerOtpBusy ? "Šaljem…" : "Pošalji kod"}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={customerOtpBusy || customerOtpCode.trim().length < 4}
+                  onClick={() => void verifyCustomerOtp()}
+                >
+                  {customerOtpBusy ? "Proveravam…" : "Potvrdi"}
+                </button>
+              )}
+            </div>
+          </section>
+        </div>,
+        document.body
+      )}
+
       {hoursOpen && helperProfile && createPortal(
         <div
           className="request-modal-backdrop"
@@ -7059,7 +7080,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         document.body
       )}
 
-      {!["dashboard", "requests", "calendar", "services", "wallet", "profile"].includes(route) && (
+      {!["dashboard", "requests", "calendar", "services", "wallet", "profile"].includes(route) &&
+        !(mode === "driver" && screen !== "home") && (
         <footer className="site-footer">
           <div className="site-footer__inner">
             <div className="site-footer__brand">

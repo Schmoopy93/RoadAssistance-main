@@ -4774,6 +4774,28 @@ img, svg, video, canvas {
   margin-top: 12px;
 }
 
+.customer-otp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10050;
+  display: grid;
+  place-items: center;
+  align-items: center;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  background: rgba(5, 10, 22, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: auto;
+}
+
+.customer-otp-modal {
+  width: min(420px, calc(100vw - 24px));
+  max-height: min(88dvh, 640px);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
 .topup-sim-backdrop {
   z-index: 2400;
 }
@@ -5338,7 +5360,12 @@ img, svg, video, canvas {
   .brand-logo { height: 44px; max-width: 46px; }
   .brand__text { font-size: 0.95rem; }
   .dashboard-brand-logo { display: none; }
-  .hero-brand-logo { display: none; }
+  .hero-brand-logo {
+    display: block;
+    height: 72px;
+    max-width: 76px;
+    margin-bottom: 10px;
+  }
   .about-logo { height: 96px; max-width: 100px; }
 
   .top-nav { display: none; }
@@ -5538,8 +5565,17 @@ img, svg, video, canvas {
   .onboarding-card__actions .btn {
     width: 100%;
   }
-  .panel--waiting { padding: 16px; }
-  .panel--narrow { width: 100%; }
+  .panel--waiting,
+  .panel--booked,
+  .panel--narrow,
+  .panel--tracking {
+    width: 100%;
+    margin: 0;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+    padding: 16px max(14px, env(safe-area-inset-left)) calc(20px + env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-right));
+  }
   .detail-table__row {
     grid-template-columns: 1fr;
     gap: 4px;
@@ -6976,14 +7012,27 @@ img, svg, video, canvas {
     padding: 0;
   }
 
+  .customer-otp-backdrop {
+    align-items: end;
+    place-items: end center;
+    padding: 0;
+  }
+
   .request-modal,
   .request-modal--providers,
-  .request-modal.topup-sim {
+  .request-modal.topup-sim,
+  .request-modal.customer-otp-modal {
     width: 100%;
     max-width: 100%;
     border-radius: 20px 20px 0 0;
     max-height: min(92dvh, 900px);
     padding-bottom: calc(18px + env(safe-area-inset-bottom));
+  }
+
+  .request-modal.customer-otp-modal {
+    margin: 0;
+    border-radius: 20px 20px 0 0;
+    max-height: min(85dvh, 560px);
   }
 
   .request-modal.hours-modal {
