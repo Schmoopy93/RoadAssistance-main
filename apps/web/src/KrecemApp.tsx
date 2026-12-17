@@ -2651,9 +2651,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       if (!res.ok) throw new Error(await readError(res));
       const data = await res.json() as { debugCode?: string };
       setCustomerOtpStep("code");
-      if (import.meta.env.DEV && data.debugCode) {
+      // Simulacija: kod stiže u odgovoru (kao SMS). Za pravi SMS ostaje samo toast ispod.
+      if (data.debugCode) {
         setCustomerOtpCode(data.debugCode);
-        toast.success(`Dev SMS kod: ${data.debugCode}`);
+        toast.success(`SMS kod (simulacija): ${data.debugCode}`);
       } else {
         toast.success("Kod je poslat SMS-om.");
       }

@@ -92,6 +92,12 @@ class TwilioSmsSender implements SmsSender {
 }
 
 export function createSmsSender(): SmsSender {
+  // --- SIMULACIJA (trenutno aktivna): kod u konzoli + debugCode u API ---
+  // Kad bude pravi SMS: zameni ovaj return blokom ispod (Twilio/HTTP).
+  return new ConsoleSmsSender();
+
+  /*
+  // --- PRAVI SMS (Twilio / HTTP) — uključiti kad bude spreman gateway ---
   const provider = (process.env.SMS_PROVIDER ?? "console").trim().toLowerCase();
 
   if (provider === "twilio" && !isSmsSimulationEnabled()) {
@@ -104,7 +110,6 @@ export function createSmsSender(): SmsSender {
     return new TwilioSmsSender(accountSid, authToken, fromNumber);
   }
 
-  // Pravi HTTP SMS (Infobip i sl.)
   if (provider === "http" && !isSmsSimulationEnabled()) {
     const url = process.env.SMS_HTTP_URL?.trim();
     if (!url) throw new SmsNotConfiguredError();
@@ -119,4 +124,5 @@ export function createSmsSender(): SmsSender {
   }
 
   throw new SmsNotConfiguredError();
+  */
 }

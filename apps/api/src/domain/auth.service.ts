@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import {
   createSmsSender,
+  isSmsSimulationEnabled,
   SmsNotConfiguredError,
 } from "./sms.service.js";
 
@@ -153,7 +154,10 @@ function generateOtpCode(): string {
 }
 
 function includeDebugCode(): boolean {
-  // Samo lokalni/dev/test — nikad u produkcijskom API odgovoru.
+  // Simulacija: kod u API odgovoru (umesto pravog SMS-a).
+  if (isSmsSimulationEnabled()) return true;
+  // Kad se uključi pravi SMS — samo van produkcije:
+  // return false; // produkcija + pravi SMS
   return process.env.NODE_ENV !== "production";
 }
 
