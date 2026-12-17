@@ -154,6 +154,7 @@ export interface IStore {
   replaceProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   findProviderBySessionToken(tokenHash: string): Promise<StoredProvider | null>;
   deleteProviderSession(tokenHash: string): Promise<void>;
+  listActiveProviderSessionIds(): Promise<string[]>;
   listProviderServices(providerId: string): Promise<StoredProviderService[]>;
   createProviderService(data: Omit<StoredProviderService, "id" | "createdAt" | "updatedAt"> & { jobTypeCode?: string }): Promise<StoredProviderService>;
   updateProviderService(
@@ -412,6 +413,19 @@ class InMemoryStore implements IStore {
 
   async deleteProviderSession(tokenHash: string): Promise<void> {
     this.providerSessions.delete(tokenHash);
+  }
+
+  async listActiveProviderSessionIds(): Promise<string[]> {
+    const now = Date.now();
+    const active = new Set<string>();
+    for (const [tokenHash, session] of this.providerSessions) {
+      if (session.expiresAt.getTime() <= now) {
+        this.providerSessions.delete(tokenHash);
+        continue;
+      }
+      active.add(session.providerId);
+    }
+    return [...active];
   }
 
   async listProviderServices(providerId: string): Promise<StoredProviderService[]> {
@@ -872,6 +886,17 @@ class PrismaStore implements IStore {
 
   async deleteProviderSession(tokenHash: string): Promise<void> {
     await this.prisma.providerSession.deleteMany({ where: { tokenHash } });
+  }
+
+  async listActiveProviderSessionIds(): Promise<string[]> {
+    const now = new Date();
+    await this.prisma.providerSession.deleteMany({ where: { expiresAt: { lte: now } } });
+    const sessions = await this.prisma.providerSession.findMany({
+      where: { expiresAt: { gt: now } },
+      select: { providerId: true },
+      distinct: ["providerId"],
+    });
+    return sessions.map((session) => session.providerId);
   }
 
   async listProviderServices(providerId: string): Promise<StoredProviderService[]> {

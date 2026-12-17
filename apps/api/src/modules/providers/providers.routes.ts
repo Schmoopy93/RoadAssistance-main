@@ -614,6 +614,9 @@ export function registerProviderRoutes(router: Router): void {
     const filtered = statusFilter && all
       ? providers.filter((provider) => provider.verificationStatus === statusFilter)
       : providers;
+    const activeSessionIds = all
+      ? new Set(await store.listActiveProviderSessionIds())
+      : null;
     const mapped = await Promise.all(filtered.map(async (provider) => {
       const base = await toFleetJson(provider);
       if (!all || !base) return base;
@@ -621,6 +624,7 @@ export function registerProviderRoutes(router: Router): void {
         ...base,
         phone: provider.phone ?? null,
         createdAt: provider.createdAt?.toISOString() ?? null,
+        sessionActive: activeSessionIds?.has(provider.id) ?? false,
       };
     }));
     // Admin lista: objekat sa phone/createdAt. Javni listing ostaje niz (kompatibilnost).

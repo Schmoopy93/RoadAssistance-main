@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { io, type Socket } from "socket.io-client";
 import MapView from "./MapView";
+import { ListFilterBar, ListPager, LIST_PAGE_SIZE, paginateItems } from "./listPager";
 import { useToast } from "./toast";
 
 const API_URL =
@@ -1549,6 +1550,16 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [bookedServiceName, setBookedServiceName] = useState("");
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [walletLedger, setWalletLedger] = useState<WalletLedgerEntry[]>([]);
+  const [inboxPage, setInboxPage] = useState(1);
+  const [helperRequestsPage, setHelperRequestsPage] = useState(1);
+  const [servicesPage, setServicesPage] = useState(1);
+  const [walletLedgerPage, setWalletLedgerPage] = useState(1);
+  const [providersPage, setProvidersPage] = useState(1);
+  const [inboxKindFilter, setInboxKindFilter] = useState<"all" | "urgent" | "scheduled">("all");
+  const [helperRequestStatusFilter, setHelperRequestStatusFilter] = useState<"all" | "active" | "completed" | "cancelled">("all");
+  const [servicesActiveFilter, setServicesActiveFilter] = useState<"all" | "active" | "inactive">("all");
+  const [walletLedgerTypeFilter, setWalletLedgerTypeFilter] = useState<"all" | "TOPUP" | "RESERVE" | "CAPTURE" | "REFUND" | "WELCOME_BONUS" | "PENALTY">("all");
+  const [providersSearch, setProvidersSearch] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
   const [paymentStatus, setPaymentStatus] = useState<PaymentReservationStatus>("none");
   const [topupOpen, setTopupOpen] = useState(false);
@@ -1618,6 +1629,30 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   useEffect(() => {
     openRequestsRef.current = openRequests;
   }, [openRequests]);
+
+  useEffect(() => {
+    setInboxPage(1);
+  }, [openRequests.length, helperOnline, inboxKindFilter]);
+
+  useEffect(() => {
+    setHelperRequestsPage(1);
+  }, [helperRequests.length, helperRequestStatusFilter]);
+
+  useEffect(() => {
+    setServicesPage(1);
+  }, [providerServices.length, servicesActiveFilter]);
+
+  useEffect(() => {
+    setWalletLedgerPage(1);
+  }, [walletLedger.length, walletLedgerTypeFilter]);
+
+  useEffect(() => {
+    setProvidersPage(1);
+  }, [category, providerSort, providersSearch]);
+
+  useEffect(() => {
+    setProvidersSearch("");
+  }, [category]);
 
   useEffect(() => {
     notifyHelperRef.current = (message, requestId) => {
@@ -4049,6 +4084,60 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       })
     : [];
 
+  const inboxList = (helperOnline
+    ? openRequests
+    : openRequests.filter((item) => Boolean(item.scheduledAt))
+  ).filter((item) => {
+    if (inboxKindFilter === "urgent") return !item.scheduledAt;
+    if (inboxKindFilter === "scheduled") return Boolean(item.scheduledAt);
+    return true;
+  });
+  const helperRequestsFiltered = helperRequests.filter((item) => {
+    if (helperRequestStatusFilter === "active") {
+      return !["COMPLETED", "CANCELLED"].includes(item.status);
+    }
+    if (helperRequestStatusFilter === "completed") return item.status === "COMPLETED";
+    if (helperRequestStatusFilter === "cancelled") return item.status === "CANCELLED";
+    return true;
+  });
+  const servicesFiltered = providerServices.filter((service) => {
+    if (servicesActiveFilter === "active") return service.active;
+    if (servicesActiveFilter === "inactive") return !service.active;
+    return true;
+  });
+  const walletLedgerFiltered = walletLedger.filter((entry) =>
+    walletLedgerTypeFilter === "all" || entry.entryType === walletLedgerTypeFilter
+  );
+  const providersSearchNeedle = providersSearch.trim().toLowerCase();
+  const providersFiltered = providersSearchNeedle
+    ? qualifiedProviders.filter(({ provider }) => {
+      const name = provider.name.toLowerCase();
+      const area = (provider.serviceArea ?? "").toLowerCase();
+      const phone = (provider.phone ?? "").toLowerCase();
+      return name.includes(providersSearchNeedle)
+        || area.includes(providersSearchNeedle)
+        || phone.includes(providersSearchNeedle);
+    })
+    : qualifiedProviders;
+
+  const inboxPaged = paginateItems(inboxList, inboxPage);
+  const helperRequestsPaged = paginateItems(helperRequestsFiltered, helperRequestsPage);
+  const servicesPaged = paginateItems(servicesFiltered, servicesPage);
+  const walletLedgerPaged = paginateItems(walletLedgerFiltered, walletLedgerPage);
+  const providersPaged = paginateItems(providersFiltered, providersPage);
+
+  const nowForStats = new Date();
+  const helperStats = {
+    active: helperRequests.filter((item) => !["COMPLETED", "CANCELLED"].includes(item.status)).length,
+    completed: helperRequests.filter((item) => item.status === "COMPLETED").length,
+    cancelled: helperRequests.filter((item) => item.status === "CANCELLED").length,
+    thisMonth: helperRequests.filter((item) => {
+      const created = new Date(item.createdAt);
+      return created.getMonth() === nowForStats.getMonth()
+        && created.getFullYear() === nowForStats.getFullYear();
+    }).length,
+  };
+
   const selectedOfferDistanceKm = selectedProviderService?.provider.latitude != null
     && selectedProviderService.provider.longitude != null
     ? haversineKm(
@@ -4585,6 +4674,18 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
             )}
 
+            {qualifiedProviders.length > 0 && (
+              <label className="list-search">
+                <span className="sr-only">Pretraži majstore</span>
+                <input
+                  type="search"
+                  value={providersSearch}
+                  onChange={(event) => setProvidersSearch(event.target.value)}
+                  placeholder="Pretraži ime, oblast…"
+                />
+              </label>
+            )}
+
             <div className="providers-sheet__list">
               {qualifiedProviders.length === 0 ? (
                 <div className="empty-state empty-state--actions">
@@ -4624,33 +4725,50 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     )}
                   </div>
                 </div>
-              ) : (
-                qualifiedProviders.map(({ provider, service, distanceKm, etaMinutes }) => (
-                  <button
-                    key={provider.id}
-                    type="button"
-                    className="provider-choice provider-choice--sheet"
-                    onClick={() => setSelectedProviderService({ provider, service })}
-                  >
-                    <ProfileAvatar
-                      name={provider.name}
-                      avatarUrl={provider.avatarUrl}
-                      className="provider-choice__avatar"
-                    />
-                    <span className="provider-choice__copy">
-                      <strong>{provider.name}</strong>
-                      <small>
-                        {providerRoleLabel(provider.type, provider.tier)}
-                        {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
-                        {distanceKm != null ? ` · ${formatDistanceKm(distanceKm)}` : ""}
-                        {etaMinutes != null ? ` · ~${etaMinutes} min` : ""}
-                        {" · "}
-                        {formatProviderRating(provider.ratingAverage, provider.ratingCount)}
-                      </small>
-                    </span>
-                    <b>{formatServicePrice(service)}</b>
+              ) : providersFiltered.length === 0 ? (
+                <div className="empty-state empty-state--premium">
+                  <strong>Nema rezultata</strong>
+                  <p>Nijedan majstor ne odgovara pretrazi „{providersSearch.trim()}“.</p>
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setProvidersSearch("")}>
+                    Obriši pretragu
                   </button>
-                ))
+                </div>
+              ) : (
+                <>
+                  {providersPaged.items.map(({ provider, service, distanceKm, etaMinutes }) => (
+                    <button
+                      key={provider.id}
+                      type="button"
+                      className="provider-choice provider-choice--sheet"
+                      onClick={() => setSelectedProviderService({ provider, service })}
+                    >
+                      <ProfileAvatar
+                        name={provider.name}
+                        avatarUrl={provider.avatarUrl}
+                        className="provider-choice__avatar"
+                      />
+                      <span className="provider-choice__copy">
+                        <strong>{provider.name}</strong>
+                        <small>
+                          {providerRoleLabel(provider.type, provider.tier)}
+                          {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
+                          {distanceKm != null ? ` · ${formatDistanceKm(distanceKm)}` : ""}
+                          {etaMinutes != null ? ` · ~${etaMinutes} min` : ""}
+                          {" · "}
+                          {formatProviderRating(provider.ratingAverage, provider.ratingCount)}
+                        </small>
+                      </span>
+                      <b>{formatServicePrice(service)}</b>
+                    </button>
+                  ))}
+                  <ListPager
+                    page={providersPaged.page}
+                    totalPages={providersPaged.totalPages}
+                    total={providersPaged.total}
+                    onChange={setProvidersPage}
+                    label="Stranice majstora"
+                  />
+                </>
               )}
             </div>
           </div>
@@ -6011,11 +6129,33 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       </button>
                     </div>
                   )}
-                  <div className="metric-grid">
+                  <div className="metric-grid metric-grid--stats">
                     <article>
-                      <span>Aktivni zahtevi</span>
-                      <strong>{helperRequests.filter((item) => !["COMPLETED", "CANCELLED"].includes(item.status)).length}</strong>
+                      <span>Aktivni</span>
+                      <strong>{helperStats.active}</strong>
                       <small>Trenutno u radu</small>
+                    </article>
+                    <article>
+                      <span>Završeni</span>
+                      <strong>{helperStats.completed}</strong>
+                      <small>Uspešno zatvoreni</small>
+                    </article>
+                    <article>
+                      <span>Otkazani</span>
+                      <strong>{helperStats.cancelled}</strong>
+                      <small>Prekinuti poslovi</small>
+                    </article>
+                    <article>
+                      <span>Ovaj mesec</span>
+                      <strong>{helperStats.thisMonth}</strong>
+                      <small>Prihvaćeno u mesecu</small>
+                    </article>
+                    <article>
+                      <span>Ocena</span>
+                      <strong>
+                        {formatProviderRating(helperProfile.ratingAverage, helperProfile.ratingCount)}
+                      </strong>
+                      <small>Prosek od klijenata</small>
                     </article>
                     <button
                       type="button"
@@ -6024,7 +6164,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     >
                       <span>Usluge</span>
                       <strong>{providerServices.filter((item) => item.active).length}</strong>
-                      <small>Aktivne ponude · otvori</small>
+                      <small>Aktivne · otvori</small>
                     </button>
                     <button
                       type="button"
@@ -6033,15 +6173,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     >
                       <span>Novčanik</span>
                       <strong>{wallet ? wallet.availableCredits.toLocaleString(APP_LOCALE) : "—"}</strong>
-                      <small>RSD dostupno · otvori</small>
+                      <small>RSD · otvori</small>
                     </button>
-                    <article>
-                      <span>Ocena</span>
-                      <strong>
-                        {formatProviderRating(helperProfile.ratingAverage, helperProfile.ratingCount)}
-                      </strong>
-                      <small>Prosek od klijenata</small>
-                    </article>
                   </div>
 
                   <section className="dashboard-card dashboard-card--inbox">
@@ -6055,6 +6188,19 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       </div>
                       <button className="icon-button" onClick={() => void refreshOpenRequests()} aria-label="Osveži nove poslove">↻</button>
                     </div>
+                    {(helperOnline ? openRequests.length > 0 : openRequests.some((item) => Boolean(item.scheduledAt)))
+                      || inboxKindFilter !== "all" ? (
+                      <ListFilterBar
+                        label="Tip oglasa"
+                        value={inboxKindFilter}
+                        onChange={setInboxKindFilter}
+                        options={[
+                          { value: "all", label: "Svi" },
+                          { value: "urgent", label: "Hitno" },
+                          { value: "scheduled", label: "Zakazano" },
+                        ]}
+                      />
+                    ) : null}
                     {!helperOnline && (
                       <div className="empty-state empty-state--premium">
                         <strong>Hitni poslovi su pauzirani</strong>
@@ -6073,8 +6219,14 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         <p>Ostanite dostupni — novi poslovi će se pojaviti ovde.</p>
                       </div>
                     )}
+                    {openRequests.length > 0 && inboxList.length === 0 && (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Nema oglasa za filter</strong>
+                        <p>Promenite tip (hitno / zakazano) da vidite ostale oglase.</p>
+                      </div>
+                    )}
                     <div className="offer-stack">
-                      {(helperOnline ? openRequests : openRequests.filter((item) => Boolean(item.scheduledAt))).slice(0, 6).map((item) => {
+                      {inboxPaged.items.map((item) => {
                         const distanceKm = haversineKm(
                           location.latitude,
                           location.longitude,
@@ -6224,6 +6376,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         );
                       })}
                     </div>
+                    <ListPager
+                      page={inboxPaged.page}
+                      totalPages={inboxPaged.totalPages}
+                      total={inboxPaged.total}
+                      onChange={setInboxPage}
+                      label="Stranice oglasa"
+                    />
                   </section>
                 </>
               )}
@@ -6401,14 +6560,33 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     </div>
                     <button className="icon-button" onClick={() => void refreshHelperRequests()} aria-label="Osveži moje zahteve">↻</button>
                   </div>
+                  {helperRequests.length > 0 && (
+                    <ListFilterBar
+                      label="Status zahteva"
+                      value={helperRequestStatusFilter}
+                      onChange={setHelperRequestStatusFilter}
+                      options={[
+                        { value: "all", label: "Svi" },
+                        { value: "active", label: "Aktivni" },
+                        { value: "completed", label: "Završeni" },
+                        { value: "cancelled", label: "Otkazani" },
+                      ]}
+                    />
+                  )}
                   {helperRequests.length === 0 && (
                     <div className="empty-state empty-state--premium">
                       <strong>Još nema zahteva</strong>
                       <p>Kad prihvatite oglas iz „Pregled poslova“, pojaviće se ovde.</p>
                     </div>
                   )}
+                  {helperRequests.length > 0 && helperRequestsFiltered.length === 0 && (
+                    <div className="empty-state empty-state--premium">
+                      <strong>Nema zahteva za filter</strong>
+                      <p>Promenite status filter da vidite druge zahteve.</p>
+                    </div>
+                  )}
                   <div className="request-stack">
-                    {helperRequests.map((item) => (
+                    {helperRequestsPaged.items.map((item) => (
                       <article className="request-card" key={item.id}>
                         <div className="request-card__main">
                           <span className="request-row__icon">{categoryLabel(catalogJobs, item.category).slice(0, 1)}</span>
@@ -6458,6 +6636,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       </article>
                     ))}
                   </div>
+                  <ListPager
+                    page={helperRequestsPaged.page}
+                    totalPages={helperRequestsPaged.totalPages}
+                    total={helperRequestsPaged.total}
+                    onChange={setHelperRequestsPage}
+                    label="Stranice zahteva"
+                  />
                 </section>
               )}
 
@@ -6609,14 +6794,32 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         {providerServices.filter((item) => item.active).length} aktivnih · {providerServices.length} ukupno
                       </span>
                     </div>
+                    {providerServices.length > 0 && (
+                      <ListFilterBar
+                        label="Status usluga"
+                        value={servicesActiveFilter}
+                        onChange={setServicesActiveFilter}
+                        options={[
+                          { value: "all", label: "Sve" },
+                          { value: "active", label: "Aktivne" },
+                          { value: "inactive", label: "Neaktivne" },
+                        ]}
+                      />
+                    )}
                     {providerServices.length === 0 && (
                       <div className="empty-state empty-state--premium">
                         <strong>Još nema usluga</strong>
                         <p>Objavite prvu uslugu da vas vozači vide u katalogu.</p>
                       </div>
                     )}
+                    {providerServices.length > 0 && servicesFiltered.length === 0 && (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Nema usluga za filter</strong>
+                        <p>Promenite filter da vidite ostale usluge.</p>
+                      </div>
+                    )}
                     <div className="service-list-stack">
-                      {providerServices.map((service) => (
+                      {servicesPaged.items.map((service) => (
                         <article className={`service-card${service.active ? "" : " service-card--off"}`} key={service.id}>
                           <div className="service-card__body">
                             <div className="service-card__title">
@@ -6699,6 +6902,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         </article>
                       ))}
                     </div>
+                    <ListPager
+                      page={servicesPaged.page}
+                      totalPages={servicesPaged.totalPages}
+                      total={servicesPaged.total}
+                      onChange={setServicesPage}
+                      label="Stranice usluga"
+                    />
                   </section>
                 </div>
               )}
@@ -6970,8 +7180,26 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   {walletLedger.length > 0 && (
                     <div className="wallet-ledger">
                       <span className="form-kicker">Poslednje stavke</span>
+                      <ListFilterBar
+                        label="Tip stavke"
+                        className="list-filters--compact"
+                        value={walletLedgerTypeFilter}
+                        onChange={setWalletLedgerTypeFilter}
+                        options={[
+                          { value: "all", label: "Sve" },
+                          { value: "TOPUP", label: "Dopuna" },
+                          { value: "RESERVE", label: "Rezervacija" },
+                          { value: "CAPTURE", label: "Provizija" },
+                          { value: "REFUND", label: "Povraćaj" },
+                          { value: "WELCOME_BONUS", label: "Bonus" },
+                          { value: "PENALTY", label: "Penal" },
+                        ]}
+                      />
+                      {walletLedgerFiltered.length === 0 ? (
+                        <p className="note">Nema stavki za izabrani tip.</p>
+                      ) : null}
                       <ul>
-                        {walletLedger.map((entry) => (
+                        {walletLedgerPaged.items.map((entry) => (
                           <li key={entry.id}>
                             <span>
                               <strong>{ledgerEntryLabel(entry.entryType)}</strong>
@@ -6988,6 +7216,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                           </li>
                         ))}
                       </ul>
+                      <ListPager
+                        page={walletLedgerPaged.page}
+                        totalPages={walletLedgerPaged.totalPages}
+                        total={walletLedgerPaged.total}
+                        onChange={setWalletLedgerPage}
+                        label="Stranice novčanika"
+                      />
                     </div>
                   )}
                 </section>
