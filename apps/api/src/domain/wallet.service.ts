@@ -362,7 +362,7 @@ export async function reserve(
       availableCredits: wallet.availableCredits - commission,
       reservedCredits: wallet.reservedCredits + commission,
       requestId,
-      note: `Commission reserve for request ${requestId}`,
+      note: `Rezervacija kredita za zahtev ${requestId}`,
     };
   });
 }
@@ -386,7 +386,7 @@ export async function capture(
       availableCredits: wallet.availableCredits,
       reservedCredits: wallet.reservedCredits - commission,
       requestId,
-      note: `Commission captured for completed request ${requestId}`,
+      note: `Provizija skinuta po završetku zahteva ${requestId}`,
     };
   });
 }
@@ -410,7 +410,35 @@ export async function refund(
       availableCredits: wallet.availableCredits + commission,
       reservedCredits: wallet.reservedCredits - commission,
       requestId,
-      note: `Credits refunded for cancelled request ${requestId}`,
+      note: `Povraćaj rezervacije za zahtev ${requestId}`,
+    };
+  });
+}
+
+export async function topUpReserve(
+  providerId: string,
+  requestId: string,
+  previousQuoteAmountRsd: number,
+  nextQuoteAmountRsd: number
+): Promise<WalletSnapshot> {
+  const previous = commissionFor(previousQuoteAmountRsd);
+  const next = commissionFor(nextQuoteAmountRsd);
+  const delta = next - previous;
+  if (delta <= 0) {
+    return getWalletSnapshot(providerId);
+  }
+  const store = await getRepository();
+  return store.execute(providerId, `reserve-topup:${requestId}:${next}`, (wallet) => {
+    if (wallet.availableCredits < delta) {
+      throw new InsufficientCreditsError(providerId, delta, wallet.availableCredits);
+    }
+    return {
+      entryType: "RESERVE",
+      amountRsd: -delta,
+      availableCredits: wallet.availableCredits - delta,
+      reservedCredits: wallet.reservedCredits + delta,
+      requestId,
+      note: `Dodatna rezervacija zbog doplate (${previousQuoteAmountRsd}→${nextQuoteAmountRsd} RSD)`,
     };
   });
 }

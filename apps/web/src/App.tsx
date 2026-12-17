@@ -15,7 +15,9 @@ export default function App() {
           <Route path="/admin" element={<AdminApp />} />
           <Route path="/dashboard" element={<KrecemApp route="dashboard" />} />
           <Route path="/dashboard/requests" element={<KrecemApp route="requests" />} />
+          <Route path="/dashboard/calendar" element={<KrecemApp route="calendar" />} />
           <Route path="/dashboard/services" element={<KrecemApp route="services" />} />
+          <Route path="/dashboard/wallet" element={<KrecemApp route="wallet" />} />
           <Route path="/dashboard/profile" element={<KrecemApp route="profile" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

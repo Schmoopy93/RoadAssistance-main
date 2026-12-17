@@ -9,6 +9,26 @@ const API_URL =
 const ADMIN_KEY_STORAGE = "krecem.adminKey";
 
 type VerificationFilter = "PENDING" | "VERIFIED" | "REJECTED" | "ALL";
+type AdminTab = "providers" | "catalog";
+
+interface CatalogVerticalView {
+  id: string;
+  code: string;
+  label: string;
+  hint?: string | null;
+  sortOrder: number;
+  status: string;
+}
+
+interface CatalogJobTypeView {
+  id: string;
+  verticalCode: string;
+  code: string;
+  label: string;
+  hint?: string | null;
+  sortOrder: number;
+  status: string;
+}
 
 interface AdminProvider {
   id: string;
@@ -86,12 +106,29 @@ export default function AdminApp() {
   const [unlocked, setUnlocked] = useState(() => Boolean(loadAdminKey().trim()));
   const [keyInput, setKeyInput] = useState(() => loadAdminKey());
   const [adminKey, setAdminKey] = useState(() => loadAdminKey());
+  const [adminTab, setAdminTab] = useState<AdminTab>("providers");
   const [filter, setFilter] = useState<VerificationFilter>("PENDING");
   const [providers, setProviders] = useState<AdminProvider[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [topupAmount, setTopupAmount] = useState<Record<string, string>>({});
   const [wallets, setWallets] = useState<Record<string, WalletSnapshot | null>>({});
+  const [catalogVerticals, setCatalogVerticals] = useState<CatalogVerticalView[]>([]);
+  const [catalogJobs, setCatalogJobs] = useState<CatalogJobTypeView[]>([]);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [verticalForm, setVerticalForm] = useState({
+    code: "",
+    label: "",
+    hint: "",
+    sortOrder: "400",
+  });
+  const [jobForm, setJobForm] = useState({
+    verticalCode: "",
+    code: "",
+    label: "",
+    hint: "",
+    sortOrder: "10",
+  });
 
   const adminHeaders = useMemo(() => {
     const headers: Record<string, string> = {
@@ -137,10 +174,42 @@ export default function AdminApp() {
     if (robots) robots.setAttribute("content", "noindex, nofollow");
   }, []);
 
+  const refreshCatalog = useCallback(async () => {
+    if (!adminKey.trim()) return;
+    setCatalogBusy(true);
+    try {
+      const [verticalsRes, jobsRes] = await Promise.all([
+        fetch(`${API_URL}/api/v1/catalog/verticals?includeInactive=true`, { headers: adminHeaders }),
+        fetch(`${API_URL}/api/v1/catalog/job-types?includeInactive=true`, { headers: adminHeaders }),
+      ]);
+      if (verticalsRes.status === 403 || jobsRes.status === 403) {
+        saveAdminKey("");
+        setAdminKey("");
+        setUnlocked(false);
+        throw new Error("Pogrešan admin ključ.");
+      }
+      if (!verticalsRes.ok) throw new Error(await readError(verticalsRes));
+      if (!jobsRes.ok) throw new Error(await readError(jobsRes));
+      const verticalsData = await verticalsRes.json() as { verticals: CatalogVerticalView[] };
+      const jobsData = await jobsRes.json() as { jobTypes: CatalogJobTypeView[] };
+      setCatalogVerticals(verticalsData.verticals ?? []);
+      setCatalogJobs(jobsData.jobTypes ?? []);
+      setJobForm((current) => ({
+        ...current,
+        verticalCode: current.verticalCode || verticalsData.verticals?.[0]?.code || "",
+      }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Katalog nije učitan.");
+    } finally {
+      setCatalogBusy(false);
+    }
+  }, [adminHeaders, adminKey, toast]);
+
   useEffect(() => {
     if (!unlocked) return;
-    void refreshProviders();
-  }, [unlocked, refreshProviders]);
+    if (adminTab === "providers") void refreshProviders();
+    if (adminTab === "catalog") void refreshCatalog();
+  }, [unlocked, adminTab, refreshProviders, refreshCatalog]);
 
   function unlock(event: FormEvent) {
     event.preventDefault();
@@ -162,6 +231,86 @@ export default function AdminApp() {
     setUnlocked(false);
     setProviders([]);
     setWallets({});
+    setCatalogVerticals([]);
+    setCatalogJobs([]);
+  }
+
+  function slugCode(value: string) {
+    return value
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 40);
+  }
+
+  async function createVertical(event: FormEvent) {
+    event.preventDefault();
+    const code = slugCode(verticalForm.code || verticalForm.label);
+    if (!code || verticalForm.label.trim().length < 2) {
+      toast.error("Unesite kod i naziv delatnosti.");
+      return;
+    }
+    setCatalogBusy(true);
+    try {
+      const response = await fetch(`${API_URL}/api/v1/catalog/verticals`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          code,
+          label: verticalForm.label.trim(),
+          hint: verticalForm.hint.trim() || undefined,
+          sortOrder: Number(verticalForm.sortOrder) || 0,
+          status: "ACTIVE",
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setVerticalForm({ code: "", label: "", hint: "", sortOrder: "400" });
+      toast.success("Delatnost je sačuvana.");
+      await refreshCatalog();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Čuvanje delatnosti nije uspelo.");
+    } finally {
+      setCatalogBusy(false);
+    }
+  }
+
+  async function createJobType(event: FormEvent) {
+    event.preventDefault();
+    const code = slugCode(jobForm.code || jobForm.label);
+    if (!jobForm.verticalCode || !code || jobForm.label.trim().length < 2) {
+      toast.error("Izaberite delatnost i unesite naziv kategorije.");
+      return;
+    }
+    setCatalogBusy(true);
+    try {
+      const response = await fetch(`${API_URL}/api/v1/catalog/job-types`, {
+        method: "POST",
+        headers: adminHeaders,
+        body: JSON.stringify({
+          verticalCode: jobForm.verticalCode,
+          code,
+          label: jobForm.label.trim(),
+          hint: jobForm.hint.trim() || undefined,
+          sortOrder: Number(jobForm.sortOrder) || 0,
+          status: "ACTIVE",
+        }),
+      });
+      if (!response.ok) throw new Error(await readError(response));
+      setJobForm((current) => ({
+        ...current,
+        code: "",
+        label: "",
+        hint: "",
+        sortOrder: "10",
+      }));
+      toast.success("Kategorija je sačuvana.");
+      await refreshCatalog();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Čuvanje kategorije nije uspelo.");
+    } finally {
+      setCatalogBusy(false);
+    }
   }
 
   async function decide(providerId: string, decision: "VERIFIED" | "REJECTED") {
@@ -244,19 +393,18 @@ export default function AdminApp() {
     return (
       <div className="admin-app">
         <header className="admin-topbar">
-          <button type="button" className="brand" onClick={() => navigate("/")}>
-            <img className="brand-logo" src="/logo.webp" alt="Krećem" width={48} height={46} />
-          </button>
-          <span className="admin-topbar__label">Administracija</span>
+          <div className="admin-topbar__inner">
+            <button type="button" className="brand" onClick={() => navigate("/")}>
+              <img className="brand-logo" src="/logo.webp" alt="Krećem" width={48} height={46} />
+              <span className="brand__text">Krećem</span>
+            </button>
+            <span className="admin-topbar__label">Administracija</span>
+          </div>
         </header>
         <main className="admin-shell">
           <section className="admin-card admin-card--auth">
             <span className="form-kicker">Admin pristup</span>
             <h1>Otključaj panel</h1>
-            <p>
-              Unesite isti <code>CATALOG_ADMIN_KEY</code> kao u root <code>.env</code> fajlu
-              (API ga čita pri startu). Bez tačnog ključa lista majstora vraća 403.
-            </p>
             <form className="admin-auth-form" onSubmit={unlock}>
               <label className="field">
                 <span>Admin ključ</span>
@@ -264,7 +412,6 @@ export default function AdminApp() {
                   type="password"
                   value={keyInput}
                   onChange={(event) => setKeyInput(event.target.value)}
-                  placeholder="x-catalog-admin-key"
                   autoComplete="current-password"
                 />
               </label>
@@ -281,181 +428,387 @@ export default function AdminApp() {
   return (
     <div className="admin-app">
       <header className="admin-topbar">
-        <button type="button" className="brand" onClick={() => navigate("/")}>
-          <img className="brand-logo" src="/logo.webp" alt="Krećem" width={48} height={46} />
-        </button>
-        <span className="admin-topbar__label">Administracija</span>
-        <div className="admin-topbar__actions">
-          <button type="button" className="btn btn--ghost btn--sm" onClick={() => void refreshProviders()} disabled={loading}>
-            {loading ? "Osvežavam…" : "Osveži"}
+        <div className="admin-topbar__inner">
+          <button type="button" className="brand" onClick={() => navigate("/")}>
+            <img className="brand-logo" src="/logo.webp" alt="Krećem" width={48} height={46} />
+            <span className="brand__text">Krećem</span>
           </button>
-          <button type="button" className="btn btn--ghost btn--sm" onClick={lock}>
-            Zaključaj
-          </button>
+          <span className="admin-topbar__label">Administracija</span>
+          <div className="admin-topbar__actions">
+            <button
+              type="button"
+              className="btn btn--ghost btn--sm"
+              onClick={() => void (adminTab === "providers" ? refreshProviders() : refreshCatalog())}
+              disabled={loading || catalogBusy}
+            >
+              {(loading || catalogBusy) ? "Osvežavam…" : "Osveži"}
+            </button>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={lock}>
+              Zaključaj
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="admin-shell">
-        <section className="admin-hero">
-          <div>
-            <span className="form-kicker">Operater</span>
-            <h1>Majstori</h1>
-            <p>Odobri ili odbij prijave. Welcome bonus ide tek posle odobrenja.</p>
-          </div>
-          <div className="admin-metrics">
-            <article><span>Filter</span><strong>{filter === "PENDING" ? "Na čekanju" : filter === "VERIFIED" ? "Odobreni" : filter === "REJECTED" ? "Odbijeni" : "Svi"}</strong></article>
-            <article><span>Prikazano</span><strong>{listCount}</strong></article>
-          </div>
-        </section>
-
-        <div className="admin-filters" role="tablist" aria-label="Filter verifikacije">
-          {([
-            ["PENDING", "Na čekanju"],
-            ["VERIFIED", "Odobreni"],
-            ["REJECTED", "Odbijeni"],
-            ["ALL", "Svi"],
-          ] as const).map(([value, label]) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={filter === value}
-              className={filter === value ? "admin-filter admin-filter--active" : "admin-filter"}
-              onClick={() => setFilter(value)}
-            >
-              {label}
-            </button>
-          ))}
+        <div className="admin-tabs" role="tablist" aria-label="Admin sekcije">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={adminTab === "providers"}
+            className={adminTab === "providers" ? "admin-tab admin-tab--active" : "admin-tab"}
+            onClick={() => setAdminTab("providers")}
+          >
+            Majstori
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={adminTab === "catalog"}
+            className={adminTab === "catalog" ? "admin-tab admin-tab--active" : "admin-tab"}
+            onClick={() => setAdminTab("catalog")}
+          >
+            Katalog
+          </button>
         </div>
 
-        {loading && providers.length === 0 ? (
-          <div className="empty-state empty-state--premium">
-            <strong>Učitavam…</strong>
-            <p>Preuzimam listu majstora.</p>
-          </div>
-        ) : providers.length === 0 ? (
-          <div className="empty-state empty-state--premium">
-            <strong>Nema majstora</strong>
-            <p>Za izabrani filter trenutno nema naloga.</p>
-          </div>
-        ) : (
-          <div className="admin-provider-list">
-            {providers.map((provider) => {
-              const wallet = wallets[provider.id];
-              return (
-                <article className="admin-provider-card" key={provider.id}>
-                  <div className="admin-provider-card__head">
-                    <div>
-                      <strong>{provider.name}</strong>
-                      <small>
-                        {provider.phone || "Bez telefona"}
-                        {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
-                        {` · ${provider.serviceRadiusKm} km`}
-                      </small>
-                    </div>
-                    <span className={`admin-badge admin-badge--${provider.verificationStatus.toLowerCase()}`}>
-                      {statusLabel(provider.verificationStatus)}
-                    </span>
-                  </div>
+        {adminTab === "providers" && (
+          <>
+            <section className="admin-hero">
+              <div>
+                <span className="form-kicker">Operater</span>
+                <h1>Majstori</h1>
+                <p>Odobri ili odbij prijave. Welcome bonus ide tek posle odobrenja.</p>
+              </div>
+              <div className="admin-metrics">
+                <article><span>Filter</span><strong>{filter === "PENDING" ? "Na čekanju" : filter === "VERIFIED" ? "Odobreni" : filter === "REJECTED" ? "Odbijeni" : "Svi"}</strong></article>
+                <article><span>Prikazano</span><strong>{listCount}</strong></article>
+              </div>
+            </section>
 
-                  <div className="admin-provider-card__meta">
-                    <span>{provider.type}</span>
-                    <span>{provider.workStatus}</span>
-                    <span>
-                      ★ {provider.ratingCount
-                        ? `${provider.ratingAverage.toFixed(1)} (${provider.ratingCount})`
-                        : "nema ocena"}
-                    </span>
-                    {provider.createdAt && (
-                      <span>{new Date(provider.createdAt).toLocaleString("sr-RS")}</span>
-                    )}
-                  </div>
+            <div className="admin-filters" role="tablist" aria-label="Filter verifikacije">
+              {([
+                ["PENDING", "Na čekanju"],
+                ["VERIFIED", "Odobreni"],
+                ["REJECTED", "Odbijeni"],
+                ["ALL", "Svi"],
+              ] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === value}
+                  className={filter === value ? "admin-filter admin-filter--active" : "admin-filter"}
+                  onClick={() => setFilter(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-                  {provider.acceptedCategories?.length > 0 && (
-                    <div className="admin-chips">
-                      {provider.acceptedCategories.slice(0, 8).map((code) => (
-                        <span key={code}>{code}</span>
-                      ))}
-                      {provider.acceptedCategories.length > 8 && (
-                        <span>+{provider.acceptedCategories.length - 8}</span>
+            {loading && providers.length === 0 ? (
+              <div className="empty-state empty-state--premium">
+                <strong>Učitavam…</strong>
+                <p>Preuzimam listu majstora.</p>
+              </div>
+            ) : providers.length === 0 ? (
+              <div className="empty-state empty-state--premium">
+                <strong>Nema majstora</strong>
+                <p>Za izabrani filter trenutno nema naloga.</p>
+              </div>
+            ) : (
+              <div className="admin-provider-list">
+                {providers.map((provider) => {
+                  const wallet = wallets[provider.id];
+                  return (
+                    <article className="admin-provider-card" key={provider.id}>
+                      <div className="admin-provider-card__head">
+                        <div>
+                          <strong>{provider.name}</strong>
+                          <small>
+                            {provider.phone || "Bez telefona"}
+                            {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
+                            {` · ${provider.serviceRadiusKm} km`}
+                          </small>
+                        </div>
+                        <span className={`admin-badge admin-badge--${provider.verificationStatus.toLowerCase()}`}>
+                          {statusLabel(provider.verificationStatus)}
+                        </span>
+                      </div>
+
+                      <div className="admin-provider-card__meta">
+                        <span>{provider.type}</span>
+                        <span>{provider.workStatus}</span>
+                        <span>
+                          ★ {provider.ratingCount
+                            ? `${provider.ratingAverage.toFixed(1)} (${provider.ratingCount})`
+                            : "nema ocena"}
+                        </span>
+                        {provider.createdAt && (
+                          <span>{new Date(provider.createdAt).toLocaleString("sr-RS")}</span>
+                        )}
+                      </div>
+
+                      {provider.acceptedCategories?.length > 0 && (
+                        <div className="admin-chips">
+                          {provider.acceptedCategories.slice(0, 8).map((code) => (
+                            <span key={code}>{code}</span>
+                          ))}
+                          {provider.acceptedCategories.length > 8 && (
+                            <span>+{provider.acceptedCategories.length - 8}</span>
+                          )}
+                        </div>
                       )}
-                    </div>
-                  )}
 
-                  {provider.bio?.trim() && (
-                    <p className="admin-provider-card__bio">{provider.bio.trim()}</p>
-                  )}
+                      {provider.bio?.trim() && (
+                        <p className="admin-provider-card__bio">{provider.bio.trim()}</p>
+                      )}
 
-                  <div className="admin-provider-card__actions">
-                    {provider.verificationStatus !== "VERIFIED" && (
-                      <button
-                        type="button"
-                        className="btn btn--primary btn--sm"
-                        disabled={busyId === provider.id}
-                        onClick={() => void decide(provider.id, "VERIFIED")}
-                      >
-                        Odobri
-                      </button>
-                    )}
-                    {provider.verificationStatus !== "REJECTED" && (
-                      <button
-                        type="button"
-                        className="btn btn--danger btn--sm"
-                        disabled={busyId === provider.id}
-                        onClick={() => void decide(provider.id, "REJECTED")}
-                      >
-                        Odbij
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="btn btn--ghost btn--sm"
-                      disabled={busyId === provider.id}
-                      onClick={() => void loadWallet(provider.id)}
-                    >
-                      Novčanik
-                    </button>
-                  </div>
-
-                  {wallet && (
-                    <div className="admin-wallet">
-                      <div>
-                        <span>Dostupno</span>
-                        <strong>{wallet.availableCredits.toLocaleString("sr-RS")} RSD</strong>
-                      </div>
-                      <div>
-                        <span>Rezervisano</span>
-                        <strong>{wallet.reservedCredits.toLocaleString("sr-RS")} RSD</strong>
-                      </div>
-                      <div className="admin-wallet__topup">
-                        <input
-                          type="number"
-                          min={1}
-                          step={100}
-                          placeholder="Iznos"
-                          value={topupAmount[provider.id] ?? ""}
-                          onChange={(event) =>
-                            setTopupAmount((current) => ({
-                              ...current,
-                              [provider.id]: event.target.value,
-                            }))
-                          }
-                        />
+                      <div className="admin-provider-card__actions">
+                        {provider.verificationStatus !== "VERIFIED" && (
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--sm"
+                            disabled={busyId === provider.id}
+                            onClick={() => void decide(provider.id, "VERIFIED")}
+                          >
+                            Odobri
+                          </button>
+                        )}
+                        {provider.verificationStatus !== "REJECTED" && (
+                          <button
+                            type="button"
+                            className="btn btn--danger btn--sm"
+                            disabled={busyId === provider.id}
+                            onClick={() => void decide(provider.id, "REJECTED")}
+                          >
+                            Odbij
+                          </button>
+                        )}
                         <button
                           type="button"
-                          className="btn btn--secondary btn--sm"
+                          className="btn btn--ghost btn--sm"
                           disabled={busyId === provider.id}
-                          onClick={() => void topup(provider.id)}
+                          onClick={() => void loadWallet(provider.id)}
                         >
-                          Dopuni
+                          Novčanik
                         </button>
                       </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
+
+                      {wallet && (
+                        <div className="admin-wallet">
+                          <div>
+                            <span>Dostupno</span>
+                            <strong>{wallet.availableCredits.toLocaleString("sr-RS")} RSD</strong>
+                          </div>
+                          <div>
+                            <span>Rezervisano</span>
+                            <strong>{wallet.reservedCredits.toLocaleString("sr-RS")} RSD</strong>
+                          </div>
+                          <div className="admin-wallet__topup">
+                            <input
+                              type="number"
+                              min={1}
+                              step={100}
+                              placeholder="Iznos"
+                              value={topupAmount[provider.id] ?? ""}
+                              onChange={(event) =>
+                                setTopupAmount((current) => ({
+                                  ...current,
+                                  [provider.id]: event.target.value,
+                                }))
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="btn btn--secondary btn--sm"
+                              disabled={busyId === provider.id}
+                              onClick={() => void topup(provider.id)}
+                            >
+                              Dopuni
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+
+        {adminTab === "catalog" && (
+          <>
+            <section className="admin-hero">
+              <div>
+                <span className="form-kicker">Katalog</span>
+                <h1>Delatnosti i kategorije</h1>
+                <p>Dodaj nove delatnosti i poslove. Upis ide u memoriju i bazu.</p>
+              </div>
+              <div className="admin-metrics">
+                <article><span>Delatnosti</span><strong>{catalogVerticals.length}</strong></article>
+                <article><span>Kategorije</span><strong>{catalogJobs.length}</strong></article>
+              </div>
+            </section>
+
+            <div className="admin-catalog-grid">
+              <section className="admin-card">
+                <span className="form-kicker">Nova delatnost</span>
+                <h2>Dodaj delatnost</h2>
+                <form className="admin-catalog-form" onSubmit={createVertical}>
+                  <label className="field">
+                    <span>Naziv</span>
+                    <input
+                      value={verticalForm.label}
+                      onChange={(event) => {
+                        const label = event.target.value;
+                        setVerticalForm((current) => ({
+                          ...current,
+                          label,
+                          code: current.code || slugCode(label),
+                        }));
+                      }}
+                      placeholder="npr. Staklorezac"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Kod</span>
+                    <input
+                      value={verticalForm.code}
+                      onChange={(event) => setVerticalForm((current) => ({ ...current, code: slugCode(event.target.value) }))}
+                      placeholder="GLASS_CUTTER"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Opis / hint</span>
+                    <input
+                      value={verticalForm.hint}
+                      onChange={(event) => setVerticalForm((current) => ({ ...current, hint: event.target.value }))}
+                      placeholder="Kratak opis"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Redosled</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={verticalForm.sortOrder}
+                      onChange={(event) => setVerticalForm((current) => ({ ...current, sortOrder: event.target.value }))}
+                    />
+                  </label>
+                  <button type="submit" className="btn btn--primary" disabled={catalogBusy}>
+                    {catalogBusy ? "Čuvam…" : "Sačuvaj delatnost"}
+                  </button>
+                </form>
+              </section>
+
+              <section className="admin-card">
+                <span className="form-kicker">Nova kategorija</span>
+                <h2>Dodaj posao</h2>
+                <form className="admin-catalog-form" onSubmit={createJobType}>
+                  <label className="field">
+                    <span>Delatnost</span>
+                    <select
+                      value={jobForm.verticalCode}
+                      onChange={(event) => setJobForm((current) => ({ ...current, verticalCode: event.target.value }))}
+                      required
+                    >
+                      <option value="">Izaberi delatnost</option>
+                      {catalogVerticals.map((vertical) => (
+                        <option key={vertical.code} value={vertical.code}>
+                          {vertical.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Naziv posla</span>
+                    <input
+                      value={jobForm.label}
+                      onChange={(event) => {
+                        const label = event.target.value;
+                        setJobForm((current) => ({
+                          ...current,
+                          label,
+                          code: current.code || slugCode(label),
+                        }));
+                      }}
+                      placeholder="npr. Zamena stakla na prozoru"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Kod</span>
+                    <input
+                      value={jobForm.code}
+                      onChange={(event) => setJobForm((current) => ({ ...current, code: slugCode(event.target.value) }))}
+                      placeholder="GLASS_WINDOW_PANE"
+                      required
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Opis / hint</span>
+                    <input
+                      value={jobForm.hint}
+                      onChange={(event) => setJobForm((current) => ({ ...current, hint: event.target.value }))}
+                      placeholder="Kratak opis"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Redosled</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={jobForm.sortOrder}
+                      onChange={(event) => setJobForm((current) => ({ ...current, sortOrder: event.target.value }))}
+                    />
+                  </label>
+                  <button type="submit" className="btn btn--primary" disabled={catalogBusy}>
+                    {catalogBusy ? "Čuvam…" : "Sačuvaj kategoriju"}
+                  </button>
+                </form>
+              </section>
+            </div>
+
+            <section className="admin-card">
+              <div className="admin-card__head">
+                <div>
+                  <span className="form-kicker">Pregled</span>
+                  <h2>Trenutni katalog</h2>
+                </div>
+              </div>
+              {catalogBusy && catalogVerticals.length === 0 ? (
+                <p className="note">Učitavam katalog…</p>
+              ) : (
+                <div className="admin-catalog-list">
+                  {catalogVerticals.map((vertical) => {
+                    const jobs = catalogJobs.filter((job) => job.verticalCode === vertical.code);
+                    return (
+                      <article key={vertical.code} className="admin-catalog-item">
+                        <header>
+                          <strong>{vertical.label}</strong>
+                          <small>{vertical.code} · {jobs.length} poslova · sort {vertical.sortOrder}</small>
+                        </header>
+                        {jobs.length > 0 && (
+                          <ul>
+                            {jobs.map((job) => (
+                              <li key={job.code}>
+                                <span>{job.label}</span>
+                                <em>{job.code}</em>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          </>
         )}
       </main>
     </div>

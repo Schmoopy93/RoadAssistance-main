@@ -117,6 +117,23 @@ enum SubscriptionPlanCode {
   @@schema("krecem")
 }
 
+enum ServicePricingModel {
+  FIXED
+  FROM
+  RANGE
+
+  @@schema("krecem")
+}
+
+enum QuoteProposalStatus {
+  NONE
+  PENDING
+  ACCEPTED
+  DECLINED
+
+  @@schema("krecem")
+}
+
 enum CatalogItemStatus {
   ACTIVE
   INACTIVE
@@ -126,13 +143,14 @@ enum CatalogItemStatus {
 }
 
 model User {
-  id               String            @id @default(uuid()) @db.Uuid
-  phone            String?           @unique @db.VarChar(32)
-  email            String?           @unique @db.VarChar(320)
-  role             UserRole          @default(CUSTOMER)
-  status           UserStatus        @default(ACTIVE)
-  createdAt        DateTime          @default(now()) @db.Timestamptz(3)
-  updatedAt        DateTime          @updatedAt @db.Timestamptz(3)
+  id                String            @id @default(uuid()) @db.Uuid
+  phone             String?           @unique @db.VarChar(32)
+  email             String?           @unique @db.VarChar(320)
+  role              UserRole          @default(CUSTOMER)
+  status            UserStatus        @default(ACTIVE)
+  bypassStrikeCount Int               @default(0)
+  createdAt         DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @db.Timestamptz(3)
   providerProfile  ProviderProfile?
   vehicleProfile   VehicleProfile?
   authIdentities   AuthIdentity[]
@@ -242,10 +260,28 @@ model ProviderProfile {
   services            ProviderService[]
   verticals           ProviderVertical[]
   providerSkills      ProviderSkill[]
+  availabilityWindows ProviderAvailabilityWindow[]
 
   @@index([verificationStatus, available])
   @@index([verificationStatus, workStatus])
   @@map("provider_profiles")
+
+  @@schema("krecem")
+}
+
+model ProviderAvailabilityWindow {
+  id           String          @id @default(uuid()) @db.Uuid
+  providerId   String          @db.Uuid
+  dayOfWeek    Int             @db.SmallInt
+  startMinutes Int
+  endMinutes   Int
+  createdAt    DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @db.Timestamptz(3)
+  provider     ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, dayOfWeek, startMinutes, endMinutes])
+  @@index([providerId, dayOfWeek])
+  @@map("provider_availability_windows")
 
   @@schema("krecem")
 }
@@ -334,17 +370,21 @@ model ProviderSession {
 }
 
 model ProviderService {
-  id          String          @id @default(uuid()) @db.Uuid
-  providerId  String          @db.Uuid
-  jobTypeId   String?         @db.Uuid
-  name        String          @db.VarChar(100)
-  description String?         @db.Text
-  priceRsd    Decimal         @db.Decimal(12, 2)
-  active      Boolean         @default(true)
-  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime        @updatedAt @db.Timestamptz(3)
-  provider    ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
-  jobType     ServiceJobType? @relation(fields: [jobTypeId], references: [id], onDelete: SetNull)
+  id            String              @id @default(uuid()) @db.Uuid
+  providerId    String              @db.Uuid
+  jobTypeId     String?             @db.Uuid
+  name          String              @db.VarChar(100)
+  description   String?             @db.Text
+  priceRsd      Decimal             @db.Decimal(12, 2)
+  priceToRsd    Decimal?            @db.Decimal(12, 2)
+  pricingModel  ServicePricingModel @default(FIXED)
+  includesNote  String?             @db.VarChar(500)
+  excludesNote  String?             @db.VarChar(500)
+  active        Boolean             @default(true)
+  createdAt     DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime            @updatedAt @db.Timestamptz(3)
+  provider      ProviderProfile     @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  jobType       ServiceJobType?     @relation(fields: [jobTypeId], references: [id], onDelete: SetNull)
 
   @@index([providerId, active])
   @@index([jobTypeId, active])
@@ -417,6 +457,13 @@ model RoadsideRequest {
   quoteAmount            Decimal             @db.Decimal(12, 2)
   currency               String              @default("RSD") @db.Char(3)
   etaMinutes             Int
+  scheduledAt            DateTime?           @db.Timestamptz(3)
+  proposedQuoteAmount    Decimal?            @db.Decimal(12, 2)
+  proposedQuoteReason    String?             @db.VarChar(500)
+  proposedQuoteStatus    QuoteProposalStatus @default(NONE)
+  intakePhotos           Json?
+  intakeAnswers          Json?
+  contactRevealedAt      DateTime?           @db.Timestamptz(3)
   completionPinHash      String?             @db.VarChar(255)
   completionPinExpiresAt DateTime?           @db.Timestamptz(3)
   matchingExpiresAt      DateTime?           @db.Timestamptz(3)
@@ -434,6 +481,7 @@ model RoadsideRequest {
 
   @@index([customerId, createdAt])
   @@index([providerId, status])
+  @@index([providerId, scheduledAt])
   @@index([status, createdAt])
   @@map("roadside_requests")
 

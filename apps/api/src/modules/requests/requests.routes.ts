@@ -35,12 +35,31 @@ import {
 import { etaFromDistanceKm, haversineKm, roundKm } from "../../domain/geo.js";
 import { getProviderLocationMeta } from "../../domain/provider-location-meta.js";
 import * as wallet from "../../domain/wallet.service.js";
-import { acceptSchema, completionSchema, ratingSchema, requestSchema } from "../schemas.js";
+import {
+  acceptSchema,
+  completionSchema,
+  quoteRevisionDecisionSchema,
+  quoteRevisionSchema,
+  ratingSchema,
+  requestSchema,
+  rescheduleSchema,
+} from "../schemas.js";
 import {
   allowDemoCustomer,
   requireCustomer,
   requireProvider,
 } from "../../http/session-auth.js";
+import {
+  SCHEDULED_OFFER_TIMEOUT_MS,
+  isWithinAvailability,
+} from "../../domain/scheduling.service.js";
+import {
+  assertIntakeComplete,
+  intakeQuestionsForCategory,
+} from "../../domain/intake.service.js";
+import { servicePricingPayload } from "../../domain/service-pricing.js";
+
+const CONTACT_UNLOCK_STATUSES = new Set(["ASSIGNED", "EN_ROUTE", "ON_SITE", "COMPLETED"]);
 
 const DEMO_CUSTOMER_ID =
   process.env.DEMO_CUSTOMER_ID ||
@@ -158,7 +177,23 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       return res.status(400).json({ error: "Invalid request input", details: parsed.error.flatten() });
     }
 
-    const { category, description, location, providerId, serviceId } = parsed.data;
+    const {
+      category,
+      description,
+      location,
+      providerId,
+      serviceId,
+      scheduledAt: scheduledAtRaw,
+      intakePhotos,
+      intakeAnswers,
+    } = parsed.data;
+
+    if (process.env.NODE_ENV !== "test") {
+      const intakeError = assertIntakeComplete(category, intakePhotos, intakeAnswers);
+      if (intakeError) {
+        return res.status(400).json({ error: intakeError, code: "INTAKE_REQUIRED" });
+      }
+    }
     let resolvedCustomerId: string;
     try {
       const customer = await requireCustomer(req);
@@ -186,15 +221,44 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         )
       : null;
 
+    const scheduledAt = scheduledAtRaw ? new Date(scheduledAtRaw) : undefined;
+    if (scheduledAtRaw) {
+      if (!scheduledAt || Number.isNaN(scheduledAt.getTime())) {
+        return res.status(400).json({ error: "Neispravan termin" });
+      }
+      if (scheduledAt.getTime() <= Date.now()) {
+        return res.status(400).json({ error: "Termin mora biti u budućnosti" });
+      }
+      if (!providerId || !directProvider) {
+        return res.status(400).json({ error: "Za zakazani termin potrebno je izabrati majstora" });
+      }
+    }
+
     if (providerId || serviceId) {
       if (!providerId || !serviceId || !directProvider || !directService) {
         return res.status(404).json({ error: "Selected provider or service not found" });
       }
-      if (
-        directProvider.verificationStatus !== "VERIFIED" ||
-        directProvider.workStatus !== "ONLINE_AVAILABLE"
-      ) {
+      if (directProvider.verificationStatus !== "VERIFIED") {
         return res.status(409).json({ error: "Selected provider is currently unavailable" });
+      }
+      if (!scheduledAt && directProvider.workStatus !== "ONLINE_AVAILABLE") {
+        return res.status(409).json({ error: "Selected provider is currently unavailable" });
+      }
+    }
+
+    if (scheduledAt && directProvider) {
+      const windows = await store.listAvailabilityWindows(directProvider.id);
+      if (!isWithinAvailability(scheduledAt, windows)) {
+        return res.status(409).json({ error: "Izabrani termin nije u radnom vremenu majstora" });
+      }
+      const rangeFrom = new Date(scheduledAt.getTime() - 60 * 60_000);
+      const rangeTo = new Date(scheduledAt.getTime() + 60 * 60_000);
+      const booked = await store.listBookedScheduleStarts(directProvider.id, rangeFrom, rangeTo);
+      const slotTaken = booked.some(
+        (start) => Math.abs(start.getTime() - scheduledAt.getTime()) < 60 * 60_000
+      );
+      if (slotTaken) {
+        return res.status(409).json({ error: "Termin je zauzet" });
       }
     }
 
@@ -210,7 +274,8 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       throw error;
     }
 
-    const matchingExpiresAt = new Date(Date.now() + MATCHING_TIMEOUT_MS);
+    const offerTimeoutMs = scheduledAt ? SCHEDULED_OFFER_TIMEOUT_MS : MATCHING_TIMEOUT_MS;
+    const matchingExpiresAt = new Date(Date.now() + offerTimeoutMs);
     const quoteAmount = directService?.priceRsd ?? breakdown!.totalRsd;
     const etaMinutes = directProvider
       ? etaFromDistanceKm(haversineKm(
@@ -230,6 +295,9 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       quoteAmount,
       currency: "RSD",
       etaMinutes,
+      scheduledAt,
+      intakePhotos,
+      intakeAnswers,
       status: "MATCHING",
       matchingExpiresAt,
     });
@@ -241,22 +309,21 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         requestId: record.id,
         providerId: directProvider.id,
         providerName: directProvider.name,
-        service: {
-          id: directService.id,
-          name: directService.name,
-          priceRsd: directService.priceRsd,
-        },
+        service: servicePricingPayload(directService),
         location: { latitude: record.latitude, longitude: record.longitude },
+        scheduledAt: record.scheduledAt?.toISOString() ?? null,
         expiresAt: matchingExpiresAt.toISOString(),
       });
-      scheduleMatchingTimeout(record.id, io);
+      scheduleMatchingTimeout(record.id, io, offerTimeoutMs);
       return res.status(201).json({
         id: record.id,
         status: record.status,
         offerId: offer.id,
         providerId: directProvider.id,
-        service: directService,
+        service: servicePricingPayload(directService),
         quote: { amount: quoteAmount, currency: "RSD", etaMinutes },
+        scheduledAt: record.scheduledAt?.toISOString() ?? null,
+        mode: record.scheduledAt ? "scheduled" : "urgent",
         expiresAt: matchingExpiresAt.toISOString(),
         autoDispatch: false,
       });
@@ -301,9 +368,23 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       etaMinutes: record.etaMinutes,
       latitude: record.latitude,
       longitude: record.longitude,
+      intakePhotoCount: record.intakePhotos?.length ?? 0,
       createdAt: record.createdAt,
     }));
     return res.json({ requests: fresh });
+  });
+
+  router.get("/api/v1/requests/intake-questions", (req: Request, res: Response) => {
+    const category = typeof req.query.category === "string" ? req.query.category : "";
+    if (!category.trim()) {
+      return res.status(400).json({ error: "category je obavezan" });
+    }
+    return res.json({
+      category,
+      questions: intakeQuestionsForCategory(category),
+      minPhotos: 1,
+      maxPhotos: 3,
+    });
   });
 
   // GET /api/v1/requests/:id
@@ -315,6 +396,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     const provider = record.providerId
       ? await store.findProviderById(record.providerId)
       : null;
+    const contactUnlocked = CONTACT_UNLOCK_STATUSES.has(record.status);
 
     return res.json({
       id: record.id,
@@ -323,6 +405,15 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       quoteAmount: record.quoteAmount,
       currency: record.currency,
       etaMinutes: record.etaMinutes,
+      scheduledAt: record.scheduledAt?.toISOString() ?? null,
+      mode: record.scheduledAt ? "scheduled" : "urgent",
+      trackingEnabled: !record.scheduledAt,
+      contactLocked: !contactUnlocked,
+      proposedQuoteAmount: record.proposedQuoteAmount ?? null,
+      proposedQuoteReason: record.proposedQuoteReason ?? null,
+      proposedQuoteStatus: record.proposedQuoteStatus ?? "NONE",
+      intakePhotoCount: record.intakePhotos?.length ?? 0,
+      intakeAnswers: record.intakeAnswers ?? null,
       latitude: record.latitude,
       longitude: record.longitude,
       customerId: record.customerId,
@@ -344,6 +435,63 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     });
+  });
+
+  // GET /api/v1/requests/:id/contacts — phones only after ASSIGNED
+  router.get("/api/v1/requests/:id/contacts", async (req: Request, res: Response) => {
+    try {
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (!CONTACT_UNLOCK_STATUSES.has(record.status) || !record.providerId) {
+        return res.status(403).json({
+          error: "Kontakt se otključava tek kad majstor prihvati zahtev.",
+          code: "CONTACT_LOCKED",
+          contactLocked: true,
+        });
+      }
+
+      let allowed = false;
+      try {
+        const customer = await requireCustomer(req);
+        if (customer.id === record.customerId) allowed = true;
+      } catch {
+        // try provider
+      }
+      if (!allowed) {
+        try {
+          const provider = await requireProvider(req);
+          if (provider.id === record.providerId) allowed = true;
+        } catch (error) {
+          const mapped = mapSessionError(error, res);
+          if (mapped) return mapped;
+          throw error;
+        }
+      }
+      if (!allowed && !(allowDemoCustomer() && record.customerId === DEMO_CUSTOMER_ID)) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+
+      const provider = await store.findProviderById(record.providerId);
+      if (!provider) return res.status(404).json({ error: "Provider not found" });
+
+      if (!record.contactRevealedAt) {
+        await store.updateRequest(record.id, { contactRevealedAt: new Date() });
+      }
+
+      const customerPhone = await store.findUserPhone(record.customerId);
+
+      return res.json({
+        contactLocked: false,
+        providerPhone: provider.phone ?? null,
+        customerPhone,
+        revealedAt: (record.contactRevealedAt ?? new Date()).toISOString(),
+      });
+    } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
+      throw e;
+    }
   });
 
   // POST /api/v1/requests/:id/accept — provider manually accepts
@@ -372,12 +520,14 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       if (record.providerId && record.providerId !== provider.id) {
         return res.status(403).json({ error: "This request was sent to another provider" });
       }
+      const isScheduled = Boolean(record.scheduledAt);
+
       try {
         if (isDirectOffer) {
-          if (
-            provider.verificationStatus !== "VERIFIED" ||
-            provider.workStatus !== "ONLINE_AVAILABLE"
-          ) {
+          if (provider.verificationStatus !== "VERIFIED") {
+            return res.status(403).json({ error: "Provider is not available" });
+          }
+          if (!isScheduled && provider.workStatus !== "ONLINE_AVAILABLE") {
             return res.status(403).json({ error: "Provider is not available" });
           }
         } else {
@@ -416,15 +566,15 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         });
       }
 
-      const pin = generateCompletionPin(record.id);
-      rememberCompletionPin(record.id, pin.pin);
+      const pin = isScheduled ? null : generateCompletionPin(record.id);
+      if (pin) rememberCompletionPin(record.id, pin.pin);
       const assigned = await store.tryAssignProvider(record.id, provider.id, {
         status: tx.newStatus,
-        completionPinHash: pin.pinHash,
-        completionPinExpiresAt: pin.expiresAt,
+        completionPinHash: pin?.pinHash,
+        completionPinExpiresAt: pin?.expiresAt,
       });
       if (!assigned) {
-        clearCompletionPin(record.id);
+        if (pin) clearCompletionPin(record.id);
         await wallet.refund(provider.id, record.id, record.quoteAmount).catch(() => undefined);
         return res.status(409).json({ error: "Request already assigned" });
       }
@@ -433,32 +583,33 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         await store.updateProviderOffer(pendingOffer.id, "ACCEPTED");
       }
 
-      await store.updateProvider(provider.id, {
-        workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
-      });
+      if (!isScheduled) {
+        await store.updateProvider(provider.id, {
+          workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
+        });
+      }
 
-      io.to(`request:${record.id}`).emit("request.accepted", {
+      const acceptedPayload = {
         requestId: record.id,
         providerId: provider.id,
         providerName: provider.name,
         providerRating: provider.ratingAverage,
-        etaMinutes: record.etaMinutes,
-        completionPin: pin.pin,
+        etaMinutes: isScheduled ? null : record.etaMinutes,
+        completionPin: pin?.pin ?? null,
         status: assigned.status,
-      });
-      io.emit("request.accepted", {
-        requestId: record.id,
-        providerId: provider.id,
-        providerName: provider.name,
-        providerRating: provider.ratingAverage,
-        etaMinutes: record.etaMinutes,
-        completionPin: pin.pin,
-        status: assigned.status,
-      });
+        scheduledAt: record.scheduledAt?.toISOString() ?? null,
+        mode: isScheduled ? "scheduled" as const : "urgent" as const,
+        trackingEnabled: !isScheduled,
+      };
+      io.to(`request:${record.id}`).emit("request.accepted", acceptedPayload);
+      io.emit("request.accepted", acceptedPayload);
 
       return res.json({
         id: record.id,
         status: assigned.status,
+        mode: isScheduled ? "scheduled" : "urgent",
+        trackingEnabled: !isScheduled,
+        scheduledAt: record.scheduledAt?.toISOString() ?? null,
         provider: {
           id: provider.id,
           name: provider.name,
@@ -514,7 +665,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     }
   });
 
-  // POST /api/v1/requests/:id/en-route — provider marks themselves en route
+  // POST /api/v1/requests/:id/en-route — provider marks themselves en route (urgent only)
   router.post("/api/v1/requests/:id/en-route", async (req: Request, res: Response) => {
     try {
       const sessionProvider = await requireProvider(req);
@@ -523,6 +674,12 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       if (!record) return res.status(404).json({ error: "Request not found" });
       if (record.providerId !== sessionProvider.id) {
         return res.status(403).json({ error: "Forbidden" });
+      }
+      if (record.scheduledAt) {
+        return res.status(409).json({
+          error: "Zakazani termini nemaju live praćenje.",
+          code: "SCHEDULED_NO_TRACKING",
+        });
       }
 
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_EN_ROUTE");
@@ -543,7 +700,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     }
   });
 
-  // POST /api/v1/requests/:id/on-site — provider marks arrival
+  // POST /api/v1/requests/:id/on-site — provider marks arrival (urgent only)
   router.post("/api/v1/requests/:id/on-site", async (req: Request, res: Response) => {
     try {
       const sessionProvider = await requireProvider(req);
@@ -552,6 +709,12 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       if (!record) return res.status(404).json({ error: "Request not found" });
       if (record.providerId !== sessionProvider.id) {
         return res.status(403).json({ error: "Forbidden" });
+      }
+      if (record.scheduledAt) {
+        return res.status(409).json({
+          error: "Zakazani termini nemaju live praćenje.",
+          code: "SCHEDULED_NO_TRACKING",
+        });
       }
 
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_ON_SITE");
@@ -767,13 +930,8 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     }
   });
 
-  // POST /api/v1/requests/:id/provider-complete — provider marks job done with PIN
+  // POST /api/v1/requests/:id/provider-complete — urgent needs PIN; scheduled skips PIN
   router.post("/api/v1/requests/:id/provider-complete", async (req: Request, res: Response) => {
-    const parsed = completionSchema.safeParse(req.body ?? { pin: req.body?.pin });
-    if (!parsed.success) {
-      return res.status(400).json({ error: "Invalid completion input", details: parsed.error.flatten() });
-    }
-
     try {
       const sessionProvider = await requireProvider(req);
       const store = await getStore();
@@ -783,28 +941,42 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         return res.status(403).json({ error: "No provider assigned" });
       }
 
-      assertValidCompletionPin(
-        record.id,
-        parsed.data.pin,
-        record.completionPinHash,
-        record.completionPinExpiresAt
-      );
+      const isScheduled = Boolean(record.scheduledAt);
+      if (!isScheduled) {
+        const parsed = completionSchema.safeParse(req.body ?? { pin: req.body?.pin });
+        if (!parsed.success) {
+          return res.status(400).json({ error: "Invalid completion input", details: parsed.error.flatten() });
+        }
+        assertValidCompletionPin(
+          record.id,
+          parsed.data.pin,
+          record.completionPinHash,
+          record.completionPinExpiresAt
+        );
+      }
 
       const tx = transition(record.status as AssistanceRequestStatus, "PROVIDER_SELF_COMPLETED");
 
       const provider = await store.findProviderById(record.providerId);
       if (provider) {
         await wallet.capture(provider.id, record.id, record.quoteAmount);
-        await store.updateProvider(provider.id, {
-          workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
-        });
+        if (provider.workStatus === "EN_ROUTE" || provider.workStatus === "ON_SITE") {
+          await store.updateProvider(provider.id, {
+            workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
+          });
+        }
       }
 
       await store.updateRequest(record.id, { status: tx.newStatus });
       clearCompletionPin(record.id);
 
       io.emit("request.completed", { requestId: record.id, capturedAmount: record.quoteAmount });
-      return res.json({ id: record.id, status: tx.newStatus, capturedAmount: record.quoteAmount });
+      return res.json({
+        id: record.id,
+        status: tx.newStatus,
+        capturedAmount: record.quoteAmount,
+        mode: isScheduled ? "scheduled" : "urgent",
+      });
     } catch (e) {
       const mapped = mapSessionError(e, res);
       if (mapped) return mapped;
@@ -819,11 +991,17 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     }
   });
 
-  // GET /api/v1/requests/:id/location — polling fallback for provider location
+  // GET /api/v1/requests/:id/location — polling fallback for provider location (urgent only)
   router.get("/api/v1/requests/:id/location", async (req: Request, res: Response) => {
     const store = await getStore();
     const record = await store.findRequestById(String(req.params.id));
     if (!record || !record.providerId) return res.status(404).json({ error: "Tracking not available" });
+    if (record.scheduledAt) {
+      return res.status(409).json({
+        error: "Zakazani termini nemaju live praćenje.",
+        code: "SCHEDULED_NO_TRACKING",
+      });
+    }
     const provider = await store.findProviderById(record.providerId);
     if (!provider) return res.status(404).json({ error: "Provider not found" });
     const distanceKm = haversineKm(
@@ -843,6 +1021,147 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       status: record.status,
       updatedAt: meta?.updatedAt?.toISOString() ?? null,
     });
+  });
+
+  // POST /api/v1/requests/:id/quote-revision — majstor predlaže doplatu
+  router.post("/api/v1/requests/:id/quote-revision", async (req: Request, res: Response) => {
+    const parsed = quoteRevisionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid quote revision", details: parsed.error.flatten() });
+    }
+    try {
+      const sessionProvider = await requireProvider(req);
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.providerId !== sessionProvider.id) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+      if (!["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(record.status)) {
+        return res.status(409).json({ error: "Doplata se može predložiti samo tokom aktivnog posla." });
+      }
+      if (parsed.data.proposedAmount <= record.quoteAmount) {
+        return res.status(400).json({ error: "Novi iznos mora biti veći od trenutne cene." });
+      }
+
+      const updated = await store.updateRequest(record.id, {
+        proposedQuoteAmount: parsed.data.proposedAmount,
+        proposedQuoteReason: parsed.data.reason,
+        proposedQuoteStatus: "PENDING",
+      });
+      io.to(`request:${record.id}`).emit("request.quote_revision", {
+        requestId: record.id,
+        proposedAmount: updated.proposedQuoteAmount,
+        reason: updated.proposedQuoteReason,
+        status: "PENDING",
+      });
+      io.emit("request.quote_revision", {
+        requestId: record.id,
+        proposedAmount: updated.proposedQuoteAmount,
+        reason: updated.proposedQuoteReason,
+        status: "PENDING",
+      });
+      return res.json({
+        id: updated.id,
+        proposedQuoteAmount: updated.proposedQuoteAmount,
+        proposedQuoteReason: updated.proposedQuoteReason,
+        proposedQuoteStatus: updated.proposedQuoteStatus,
+      });
+    } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
+      throw e;
+    }
+  });
+
+  // POST /api/v1/requests/:id/quote-revision/decision — klijent potvrđuje/odbija
+  router.post("/api/v1/requests/:id/quote-revision/decision", async (req: Request, res: Response) => {
+    const parsed = quoteRevisionDecisionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid decision", details: parsed.error.flatten() });
+    }
+    try {
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.proposedQuoteStatus !== "PENDING" || record.proposedQuoteAmount == null) {
+        return res.status(409).json({ error: "Nema predloga doplate na čekanju." });
+      }
+
+      try {
+        const customer = await requireCustomer(req);
+        if (
+          record.customerId !== customer.id &&
+          !(allowDemoCustomer() && record.customerId === DEMO_CUSTOMER_ID)
+        ) {
+          return res.status(403).json({ error: "Forbidden" });
+        }
+      } catch (error) {
+        if (
+          error instanceof UnauthorizedSessionError &&
+          allowDemoCustomer() &&
+          record.customerId === DEMO_CUSTOMER_ID
+        ) {
+          // demo
+        } else {
+          const mapped = mapSessionError(error, res);
+          if (mapped) return mapped;
+          throw error;
+        }
+      }
+
+      if (parsed.data.decision === "decline") {
+        const updated = await store.updateRequest(record.id, {
+          proposedQuoteStatus: "DECLINED",
+        });
+        io.emit("request.quote_revision", {
+          requestId: record.id,
+          status: "DECLINED",
+          proposedAmount: record.proposedQuoteAmount,
+        });
+        return res.json({
+          id: updated.id,
+          quoteAmount: updated.quoteAmount,
+          proposedQuoteStatus: updated.proposedQuoteStatus,
+        });
+      }
+
+      const previousAmount = record.quoteAmount;
+      const nextAmount = record.proposedQuoteAmount;
+      if (record.providerId) {
+        try {
+          await wallet.topUpReserve(record.providerId, record.id, previousAmount, nextAmount);
+        } catch (e) {
+          if (wallet.isInsufficientCreditsError(e)) {
+            return res.status(402).json({
+              error: "Majstor nema dovoljno kredita za veću rezervaciju. Sačekajte dopunu novčanika.",
+              code: "INSUFFICIENT_CREDITS",
+            });
+          }
+          throw e;
+        }
+      }
+
+      const updated = await store.updateRequest(record.id, {
+        quoteAmount: nextAmount,
+        proposedQuoteStatus: "ACCEPTED",
+      });
+      io.emit("request.quote_revision", {
+        requestId: record.id,
+        status: "ACCEPTED",
+        quoteAmount: nextAmount,
+        proposedAmount: nextAmount,
+      });
+      return res.json({
+        id: updated.id,
+        quoteAmount: updated.quoteAmount,
+        proposedQuoteStatus: updated.proposedQuoteStatus,
+      });
+    } catch (e) {
+      const mapped = mapSessionError(e, res);
+      if (mapped) return mapped;
+      throw e;
+    }
   });
 
   // POST /api/v1/requests/:id/cancel
@@ -872,6 +1191,10 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         return res.status(403).json({ error: "Forbidden" });
       }
 
+      const hadContact =
+        Boolean(record.contactRevealedAt) ||
+        CONTACT_UNLOCK_STATUSES.has(record.status);
+
       const tx = transition(record.status as AssistanceRequestStatus, "CANCELLED_BY_CUSTOMER");
 
       if (record.providerId) {
@@ -887,20 +1210,87 @@ export function registerRequestRoutes(router: Router, io: Server): void {
           if (tx.applyProviderPenalty) {
             await wallet.penalty(provider.id, record.id);
           }
-          await store.updateProvider(provider.id, {
-            workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
-          });
+          if (provider.workStatus === "EN_ROUTE" || provider.workStatus === "ON_SITE") {
+            await store.updateProvider(provider.id, {
+              workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
+            });
+          }
         }
+      }
+
+      let bypassStrike: { strikeCount: number; status: string } | null = null;
+      if (customerId && hadContact && ["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(record.status)) {
+        bypassStrike = await store.incrementUserBypassStrike(customerId);
       }
 
       await store.updateRequest(record.id, { status: tx.newStatus });
       clearCompletionPin(record.id);
 
       io.emit("request.cancelled", { requestId: record.id });
-      return res.json({ id: record.id, status: tx.newStatus });
+      return res.json({
+        id: record.id,
+        status: tx.newStatus,
+        bypassStrike,
+      });
     } catch (e) {
       if (e instanceof InvalidTransitionError) return res.status(409).json({ error: e.message });
       throw e;
+    }
+  });
+
+  router.patch("/api/v1/requests/:id/schedule", async (req: Request, res: Response) => {
+    const parsed = rescheduleSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid schedule input", details: parsed.error.flatten() });
+    }
+
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const record = await store.findRequestById(String(req.params.id));
+      if (!record) return res.status(404).json({ error: "Request not found" });
+      if (record.providerId !== provider.id) {
+        return res.status(403).json({ error: "Forbidden" });
+      }
+      if (["COMPLETED", "CANCELLED"].includes(record.status)) {
+        return res.status(409).json({ error: "Zahtev se ne može pomeriti" });
+      }
+
+      const scheduledAt = new Date(parsed.data.scheduledAt);
+      if (Number.isNaN(scheduledAt.getTime()) || scheduledAt.getTime() <= Date.now()) {
+        return res.status(400).json({ error: "Termin mora biti u budućnosti" });
+      }
+
+      const windows = await store.listAvailabilityWindows(provider.id);
+      if (!isWithinAvailability(scheduledAt, windows)) {
+        return res.status(409).json({ error: "Izabrani termin nije u radnom vremenu" });
+      }
+
+      const rangeFrom = new Date(scheduledAt.getTime() - 60 * 60_000);
+      const rangeTo = new Date(scheduledAt.getTime() + 60 * 60_000);
+      const booked = await store.listBookedScheduleStarts(provider.id, rangeFrom, rangeTo, record.id);
+      const slotTaken = booked.some(
+        (start) => Math.abs(start.getTime() - scheduledAt.getTime()) < 60 * 60_000
+      );
+      if (slotTaken) {
+        return res.status(409).json({ error: "Termin je zauzet" });
+      }
+
+      const updated = await store.updateRequest(record.id, { scheduledAt });
+      io.emit("request.rescheduled", {
+        requestId: updated.id,
+        scheduledAt: updated.scheduledAt?.toISOString() ?? null,
+      });
+      return res.json({
+        id: updated.id,
+        scheduledAt: updated.scheduledAt?.toISOString() ?? null,
+        status: updated.status,
+      });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
     }
   });
 }

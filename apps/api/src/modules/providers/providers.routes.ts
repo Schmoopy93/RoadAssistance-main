@@ -26,15 +26,23 @@ import {
   revokeProviderSession,
 } from "../../domain/provider-auth.service.js";
 import {
+  providerAvailabilitySchema,
   providerCategoriesSchema,
   providerLoginSchema,
   providerProfileSchema,
   providerRegisterSchema,
   providerServiceSchema,
   providerServiceUpdateSchema,
+  providerSubscriptionSchema,
   providerVerifySchema,
   providerWorkStatusSchema,
 } from "../schemas.js";
+import { servicePricingPayload, subscriptionRankBoost } from "../../domain/service-pricing.js";
+import {
+  buildAvailableSlots,
+  normalizeAvailabilityWindows,
+  resolveAvailabilityWindows,
+} from "../../domain/scheduling.service.js";
 import { getProviderAvatar, setProviderAvatar } from "../../infrastructure/avatar-store.js";
 import { isAdminRequest } from "../../http/admin-auth.js";
 import {
@@ -51,6 +59,11 @@ async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeo
   const overlayAvatar = await getProviderAvatar(provider.id);
   const ratingCount = await store.countRatingsForUser(provider.userId);
   const ratingAverage = ratingCount > 0 ? provider.ratingAverage : 0;
+  const subscription = await store.getProviderSubscription(provider.id);
+  const planActive =
+    subscription && (!subscription.activeTo || subscription.activeTo.getTime() > Date.now())
+      ? subscription.plan
+      : "FREE_CREDITS";
   return {
     id: provider.id,
     userId: provider.userId,
@@ -69,6 +82,9 @@ async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeo
     available: provider.available,
     latitude: provider.latitude,
     longitude: provider.longitude,
+    subscriptionPlan: planActive,
+    subscriptionZone: subscription?.zoneCode ?? null,
+    rankBoost: subscriptionRankBoost(planActive, subscription?.activeTo),
   };
 }
 
@@ -159,7 +175,21 @@ export function registerProviderRoutes(router: Router): void {
 
   router.get("/api/v1/providers/me", async (req: Request, res: Response) => {
     try {
-      const provider = await requireProvider(req);
+      let provider = await requireProvider(req);
+      if (provider.workStatus === "EN_ROUTE" || provider.workStatus === "ON_SITE") {
+        const store = await getStore();
+        const requests = await store.listRequestsForProvider(provider.id);
+        const activeUrgentJob = requests.some(
+          (request) =>
+            !request.scheduledAt &&
+            ["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(request.status)
+        );
+        if (!activeUrgentJob) {
+          provider = await store.updateProvider(provider.id, {
+            workStatus: transitionWorkStatus(provider.workStatus, "ONLINE_AVAILABLE", "job"),
+          });
+        }
+      }
       return res.json(await toFleetJson(provider));
     } catch (error) {
       if (error instanceof ProviderSessionError) {
@@ -183,6 +213,7 @@ export function registerProviderRoutes(router: Router): void {
           currency: request.currency,
           latitude: request.latitude,
           longitude: request.longitude,
+          scheduledAt: request.scheduledAt?.toISOString() ?? null,
           createdAt: request.createdAt,
           updatedAt: request.updatedAt,
         })),
@@ -193,6 +224,118 @@ export function registerProviderRoutes(router: Router): void {
       }
       throw error;
     }
+  });
+
+  router.get("/api/v1/providers/me/calendar", async (req: Request, res: Response) => {
+    const fromRaw = typeof req.query.from === "string" ? req.query.from : "";
+    const toRaw = typeof req.query.to === "string" ? req.query.to : "";
+    const from = fromRaw ? new Date(fromRaw) : null;
+    const to = toRaw ? new Date(toRaw) : null;
+    if (!from || !to || Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from >= to) {
+      return res.status(400).json({ error: "Potrebni su validni from/to parametri" });
+    }
+
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const requests = await store.listScheduledRequestsForProvider(provider.id, from, to);
+      return res.json({
+        from: from.toISOString(),
+        to: to.toISOString(),
+        appointments: requests.map((request) => ({
+          id: request.id,
+          category: request.category,
+          status: request.status,
+          quoteAmount: request.quoteAmount,
+          currency: request.currency,
+          latitude: request.latitude,
+          longitude: request.longitude,
+          scheduledAt: request.scheduledAt?.toISOString() ?? null,
+          createdAt: request.createdAt,
+        })),
+      });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.get("/api/v1/providers/me/availability", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const windows = await store.listAvailabilityWindows(provider.id);
+      const resolved = resolveAvailabilityWindows(windows);
+      return res.json({
+        windows: resolved,
+        isDefault: windows.length === 0,
+      });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.put("/api/v1/providers/me/availability", async (req: Request, res: Response) => {
+    const parsed = providerAvailabilitySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid availability input", details: parsed.error.flatten() });
+    }
+
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const windows = normalizeAvailabilityWindows(parsed.data.windows);
+      const saved = await store.replaceAvailabilityWindows(provider.id, windows);
+      return res.json({
+        windows: resolveAvailabilityWindows(saved),
+        isDefault: saved.length === 0,
+      });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.get("/api/v1/providers/:id/availability", async (req: Request, res: Response) => {
+    const providerId = String(req.params.id);
+    const fromRaw = typeof req.query.from === "string" ? req.query.from : "";
+    const toRaw = typeof req.query.to === "string" ? req.query.to : "";
+    const from = fromRaw ? new Date(fromRaw) : new Date();
+    const to = toRaw
+      ? new Date(toRaw)
+      : new Date(from.getTime() + 7 * 24 * 60 * 60_000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from >= to) {
+      return res.status(400).json({ error: "Potrebni su validni from/to parametri" });
+    }
+
+    const store = await getStore();
+    const provider = await store.findProviderById(providerId);
+    if (!provider) return res.status(404).json({ error: "Provider not found" });
+
+    const windows = await store.listAvailabilityWindows(providerId);
+    const booked = await store.listBookedScheduleStarts(providerId, from, to);
+    const slots = buildAvailableSlots({
+      from,
+      to,
+      windows,
+      bookedStarts: booked,
+    });
+
+    return res.json({
+      providerId,
+      from: from.toISOString(),
+      to: to.toISOString(),
+      windows: resolveAvailabilityWindows(windows),
+      isDefault: windows.length === 0,
+      slots,
+    });
   });
 
   router.patch("/api/v1/providers/me", async (req: Request, res: Response) => {
@@ -261,7 +404,77 @@ export function registerProviderRoutes(router: Router): void {
     try {
       const provider = await requireProvider(req);
       const store = await getStore();
-      return res.json({ services: await store.listProviderServices(provider.id) });
+      const services = await store.listProviderServices(provider.id);
+      return res.json({ services: services.map((service) => servicePricingPayload(service)) });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.get("/api/v1/providers/me/subscription", async (req: Request, res: Response) => {
+    try {
+      const provider = await requireProvider(req);
+      const store = await getStore();
+      const subscription = await store.getProviderSubscription(provider.id);
+      return res.json({
+        plan: subscription?.plan ?? "FREE_CREDITS",
+        activeFrom: subscription?.activeFrom?.toISOString() ?? null,
+        activeTo: subscription?.activeTo?.toISOString() ?? null,
+        zoneCode: subscription?.zoneCode ?? null,
+        rankBoost: subscriptionRankBoost(subscription?.plan, subscription?.activeTo),
+      });
+    } catch (error) {
+      if (error instanceof ProviderSessionError) {
+        return res.status(401).json({ error: error.message });
+      }
+      throw error;
+    }
+  });
+
+  router.put("/api/v1/providers/me/subscription", async (req: Request, res: Response) => {
+    const parsed = providerSubscriptionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid subscription input", details: parsed.error.flatten() });
+    }
+    try {
+      const provider = await requireProvider(req);
+      if (!isAdminRequest(req) && parsed.data.plan !== "FREE_CREDITS") {
+        // Self-serve demo: allow plan switch without PSP; PRO gets welcome credits top-up once.
+        if (parsed.data.plan === "PRO_MONTHLY" || parsed.data.plan === "ZONE_PARTNER") {
+          try {
+            await wallet.topup(
+              provider.id,
+              parsed.data.plan === "ZONE_PARTNER" ? 8000 : 5000,
+              `sub-bonus:${provider.id}:${parsed.data.plan}`,
+              `Bonus krediti za plan ${parsed.data.plan}`
+            );
+          } catch {
+            // idempotent topup may already exist
+          }
+        }
+      }
+      const store = await getStore();
+      const activeTo = parsed.data.activeTo
+        ? new Date(parsed.data.activeTo)
+        : parsed.data.plan === "FREE_CREDITS"
+          ? null
+          : new Date(Date.now() + 30 * 24 * 60 * 60_000);
+      const subscription = await store.upsertProviderSubscription(provider.id, {
+        plan: parsed.data.plan,
+        activeFrom: new Date(),
+        activeTo,
+        zoneCode: parsed.data.zoneCode ?? null,
+      });
+      return res.json({
+        plan: subscription.plan,
+        activeFrom: subscription.activeFrom.toISOString(),
+        activeTo: subscription.activeTo?.toISOString() ?? null,
+        zoneCode: subscription.zoneCode ?? null,
+        rankBoost: subscriptionRankBoost(subscription.plan, subscription.activeTo),
+      });
     } catch (error) {
       if (error instanceof ProviderSessionError) {
         return res.status(401).json({ error: error.message });
@@ -293,9 +506,13 @@ export function registerProviderRoutes(router: Router): void {
         name: parsed.data.name,
         description: parsed.data.description,
         priceRsd: parsed.data.priceRsd,
+        priceToRsd: parsed.data.priceToRsd,
+        pricingModel: parsed.data.pricingModel ?? "FIXED",
+        includesNote: parsed.data.includesNote,
+        excludesNote: parsed.data.excludesNote,
         active: parsed.data.active,
       });
-      return res.status(201).json(service);
+      return res.status(201).json(servicePricingPayload(service));
     } catch (error) {
       if (error instanceof ProviderSessionError) {
         return res.status(401).json({ error: error.message });
@@ -375,10 +592,17 @@ export function registerProviderRoutes(router: Router): void {
     const catalog = await Promise.all(providers.map(async (provider) => ({
       provider: await toFleetJson(provider),
       services: (await store.listProviderServices(provider.id))
-        .filter((service) => service.active),
+        .filter((service) => service.active)
+        .map((service) => servicePricingPayload(service)),
     })));
 
-    const withServices = catalog.filter((item) => item.provider && item.services.length > 0);
+    const withServices = catalog
+      .filter((item) => item.provider && item.services.length > 0)
+      .sort((left, right) => {
+        const boostDiff = (right.provider?.rankBoost ?? 0) - (left.provider?.rankBoost ?? 0);
+        if (boostDiff !== 0) return boostDiff;
+        return (right.provider?.ratingAverage ?? 0) - (left.provider?.ratingAverage ?? 0);
+      });
     if (!category) {
       return res.json({ providers: withServices });
     }
@@ -435,6 +659,11 @@ export function registerProviderRoutes(router: Router): void {
             etaMinutes: offer.request.etaMinutes,
             latitude: offer.request.latitude,
             longitude: offer.request.longitude,
+            scheduledAt: offer.request.scheduledAt?.toISOString() ?? null,
+            mode: offer.request.scheduledAt ? "scheduled" : "urgent",
+            trackingEnabled: !offer.request.scheduledAt,
+            intakePhotoCount: offer.request.intakePhotos?.length ?? 0,
+            intakeAnswers: offer.request.intakeAnswers ?? null,
             createdAt: offer.request.createdAt,
           },
         })),

@@ -19,6 +19,10 @@ export type RequestStatus =
   | "CANCELLED";
 export type ReservationStatus = "AUTHORIZED" | "CAPTURED" | "CANCELLED";
 
+export type QuoteProposalStatus = "NONE" | "PENDING" | "ACCEPTED" | "DECLINED";
+export type ServicePricingModel = "FIXED" | "FROM" | "RANGE";
+export type SubscriptionPlanCode = "FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER";
+
 export interface StoredRequest {
   id: string;
   customerId: string;
@@ -31,11 +35,24 @@ export interface StoredRequest {
   currency: string;
   etaMinutes: number;
   providerId?: string;
+  scheduledAt?: Date;
+  proposedQuoteAmount?: number;
+  proposedQuoteReason?: string;
+  proposedQuoteStatus?: QuoteProposalStatus;
+  intakePhotos?: string[];
+  intakeAnswers?: Record<string, string>;
+  contactRevealedAt?: Date;
   completionPinHash?: string;
   completionPinExpiresAt?: Date;
   matchingExpiresAt?: Date;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface StoredAvailabilityWindow {
+  dayOfWeek: number;
+  startMinutes: number;
+  endMinutes: number;
 }
 
 export interface StoredProvider {
@@ -66,9 +83,22 @@ export interface StoredProviderService {
   name: string;
   description?: string;
   priceRsd: number;
+  priceToRsd?: number;
+  pricingModel: ServicePricingModel;
+  includesNote?: string;
+  excludesNote?: string;
   active: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface StoredProviderSubscription {
+  id: string;
+  providerId: string;
+  plan: SubscriptionPlanCode;
+  activeFrom: Date;
+  activeTo?: Date;
+  zoneCode?: string;
 }
 
 export interface StoredProviderOffer {
@@ -115,14 +145,30 @@ export interface IStore {
   findProviderById(id: string): Promise<StoredProvider | null>;
   findProviderByPhone(phone: string): Promise<StoredProvider | null>;
   listRequestsForProvider(providerId: string): Promise<StoredRequest[]>;
+  listScheduledRequestsForProvider(providerId: string, from: Date, to: Date): Promise<StoredRequest[]>;
+  listBookedScheduleStarts(providerId: string, from: Date, to: Date, excludeRequestId?: string): Promise<Date[]>;
+  listAvailabilityWindows(providerId: string): Promise<StoredAvailabilityWindow[]>;
+  replaceAvailabilityWindows(providerId: string, windows: StoredAvailabilityWindow[]): Promise<StoredAvailabilityWindow[]>;
   createProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   replaceProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void>;
   findProviderBySessionToken(tokenHash: string): Promise<StoredProvider | null>;
   deleteProviderSession(tokenHash: string): Promise<void>;
   listProviderServices(providerId: string): Promise<StoredProviderService[]>;
   createProviderService(data: Omit<StoredProviderService, "id" | "createdAt" | "updatedAt"> & { jobTypeCode?: string }): Promise<StoredProviderService>;
-  updateProviderService(providerId: string, serviceId: string, data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "active">>): Promise<StoredProviderService | null>;
+  updateProviderService(
+    providerId: string,
+    serviceId: string,
+    data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "priceToRsd" | "pricingModel" | "includesNote" | "excludesNote" | "active">>
+  ): Promise<StoredProviderService | null>;
   deleteProviderService(providerId: string, serviceId: string): Promise<boolean>;
+  getProviderSubscription(providerId: string): Promise<StoredProviderSubscription | null>;
+  upsertProviderSubscription(
+    providerId: string,
+    data: { plan: SubscriptionPlanCode; activeFrom: Date; activeTo?: Date | null; zoneCode?: string | null }
+  ): Promise<StoredProviderSubscription>;
+  getUserBypassStrikes(userId: string): Promise<number>;
+  incrementUserBypassStrike(userId: string): Promise<{ strikeCount: number; status: string }>;
+  findUserPhone(userId: string): Promise<string | null>;
   createProviderOffer(requestId: string, providerId: string, expiresAt: Date): Promise<StoredProviderOffer>;
   findPendingOffer(requestId: string, providerId: string): Promise<StoredProviderOffer | null>;
   listPendingOffersForProvider(providerId: string): Promise<Array<StoredProviderOffer & { request: StoredRequest }>>;
@@ -144,6 +190,7 @@ export interface IStore {
 
 class InMemoryStore implements IStore {
   private requests = new Map<string, StoredRequest>();
+  private availabilityByProvider = new Map<string, StoredAvailabilityWindow[]>();
   private providers = new Map<string, StoredProvider>([
     ["provider-1", {
       id: "provider-1",
@@ -196,14 +243,16 @@ class InMemoryStore implements IStore {
   private providerSessions = new Map<string, { providerId: string; expiresAt: Date }>();
   private providerServices = new Map<string, StoredProviderService>();
   private providerOffers = new Map<string, StoredProviderOffer>();
+  private subscriptions = new Map<string, StoredProviderSubscription>();
+  private userStrikes = new Map<string, { strikeCount: number; status: string }>();
 
   constructor() {
     const now = new Date();
     const demoServices: Array<Omit<StoredProviderService, "createdAt" | "updatedAt"> & { id: string }> = [
-      { id: "service-1a", providerId: "provider-1", name: "Paljenje akumulatora", description: "Start na kablove", priceRsd: 2000, active: true },
-      { id: "service-1b", providerId: "provider-1", name: "Zamena gume", description: "Zamena ili krpljenje", priceRsd: 2500, active: true },
-      { id: "service-2a", providerId: "provider-2", name: "Šlep služba", description: "Prevoz do servisa", priceRsd: 5500, active: true },
-      { id: "service-2b", providerId: "provider-2", name: "Mehaničar na terenu", description: "Hitna dijagnostika", priceRsd: 4500, active: true },
+      { id: "service-1a", providerId: "provider-1", name: "Paljenje akumulatora", description: "Start na kablove", priceRsd: 2000, pricingModel: "FIXED", includesNote: "Dolazak i osnovni start", excludesNote: "Novi akumulator se doplaćuje", active: true },
+      { id: "service-1b", providerId: "provider-1", name: "Zamena gume", description: "Zamena ili krpljenje", priceRsd: 2500, priceToRsd: 4500, pricingModel: "RANGE", includesNote: "Dolazak i zamena točka", excludesNote: "Nova guma / krpljenje posebno", active: true },
+      { id: "service-2a", providerId: "provider-2", name: "Šlep služba", description: "Prevoz do servisa", priceRsd: 5500, pricingModel: "FROM", includesNote: "Izlazak i utovar u zoni", excludesNote: "Dodatni km i noćna tarifa posebno", active: true },
+      { id: "service-2b", providerId: "provider-2", name: "Mehaničar na terenu", description: "Hitna dijagnostika", priceRsd: 4500, priceToRsd: 12000, pricingModel: "RANGE", includesNote: "Pregled i osnovna intervencija", excludesNote: "Delovi i dodatni rad po potvrdi", active: true },
     ];
     for (const service of demoServices) {
       this.providerServices.set(service.id, { ...service, createdAt: now, updatedAt: now });
@@ -282,6 +331,49 @@ class InMemoryStore implements IStore {
       .sort((left, right) => right.createdAt.getTime() - left.createdAt.getTime());
   }
 
+  async listScheduledRequestsForProvider(providerId: string, from: Date, to: Date): Promise<StoredRequest[]> {
+    return [...this.requests.values()]
+      .filter((request) =>
+        request.providerId === providerId &&
+        request.scheduledAt != null &&
+        request.scheduledAt.getTime() >= from.getTime() &&
+        request.scheduledAt.getTime() < to.getTime()
+      )
+      .sort((a, b) => (a.scheduledAt?.getTime() ?? 0) - (b.scheduledAt?.getTime() ?? 0));
+  }
+
+  async listBookedScheduleStarts(
+    providerId: string,
+    from: Date,
+    to: Date,
+    excludeRequestId?: string
+  ): Promise<Date[]> {
+    return [...this.requests.values()]
+      .filter((request) =>
+        request.providerId === providerId &&
+        request.id !== excludeRequestId &&
+        request.scheduledAt != null &&
+        request.scheduledAt.getTime() >= from.getTime() &&
+        request.scheduledAt.getTime() < to.getTime() &&
+        !["COMPLETED", "CANCELLED"].includes(request.status)
+      )
+      .map((request) => request.scheduledAt!)
+      .sort((a, b) => a.getTime() - b.getTime());
+  }
+
+  async listAvailabilityWindows(providerId: string): Promise<StoredAvailabilityWindow[]> {
+    return [...(this.availabilityByProvider.get(providerId) ?? [])];
+  }
+
+  async replaceAvailabilityWindows(
+    providerId: string,
+    windows: StoredAvailabilityWindow[]
+  ): Promise<StoredAvailabilityWindow[]> {
+    const next = windows.map((window) => ({ ...window }));
+    this.availabilityByProvider.set(providerId, next);
+    return next;
+  }
+
   async createProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void> {
     this.providerSessions.set(tokenHash, { providerId, expiresAt });
   }
@@ -324,7 +416,11 @@ class InMemoryStore implements IStore {
     return service;
   }
 
-  async updateProviderService(providerId: string, serviceId: string, data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "active">>): Promise<StoredProviderService | null> {
+  async updateProviderService(
+    providerId: string,
+    serviceId: string,
+    data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "priceToRsd" | "pricingModel" | "includesNote" | "excludesNote" | "active">>
+  ): Promise<StoredProviderService | null> {
     const existing = this.providerServices.get(serviceId);
     if (!existing || existing.providerId !== providerId) return null;
     const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -336,6 +432,44 @@ class InMemoryStore implements IStore {
     const existing = this.providerServices.get(serviceId);
     if (!existing || existing.providerId !== providerId) return false;
     return this.providerServices.delete(serviceId);
+  }
+
+  async getProviderSubscription(providerId: string): Promise<StoredProviderSubscription | null> {
+    return this.subscriptions.get(providerId) ?? null;
+  }
+
+  async upsertProviderSubscription(
+    providerId: string,
+    data: { plan: SubscriptionPlanCode; activeFrom: Date; activeTo?: Date | null; zoneCode?: string | null }
+  ): Promise<StoredProviderSubscription> {
+    const existing = this.subscriptions.get(providerId);
+    const next: StoredProviderSubscription = {
+      id: existing?.id ?? randomUUID(),
+      providerId,
+      plan: data.plan,
+      activeFrom: data.activeFrom,
+      activeTo: data.activeTo ?? undefined,
+      zoneCode: data.zoneCode ?? undefined,
+    };
+    this.subscriptions.set(providerId, next);
+    return next;
+  }
+
+  async getUserBypassStrikes(userId: string): Promise<number> {
+    return this.userStrikes.get(userId)?.strikeCount ?? 0;
+  }
+
+  async incrementUserBypassStrike(userId: string): Promise<{ strikeCount: number; status: string }> {
+    const current = this.userStrikes.get(userId) ?? { strikeCount: 0, status: "ACTIVE" };
+    const strikeCount = current.strikeCount + 1;
+    const status = strikeCount >= 3 ? "FLAGGED" : current.status;
+    const next = { strikeCount, status };
+    this.userStrikes.set(userId, next);
+    return next;
+  }
+
+  async findUserPhone(userId: string): Promise<string | null> {
+    return null;
   }
 
   async createProviderOffer(requestId: string, providerId: string, expiresAt: Date): Promise<StoredProviderOffer> {
@@ -500,6 +634,9 @@ class PrismaStore implements IStore {
         quoteAmount: data.quoteAmount,
         currency: data.currency,
         etaMinutes: data.etaMinutes,
+        scheduledAt: data.scheduledAt,
+        intakePhotos: data.intakePhotos ?? undefined,
+        intakeAnswers: data.intakeAnswers ?? undefined,
         status: data.status as import("../generated/prisma/client.js").RequestStatus,
         matchingExpiresAt: data.matchingExpiresAt,
       }
@@ -533,6 +670,14 @@ class PrismaStore implements IStore {
       data: {
         status: data.status as import("../generated/prisma/client.js").RequestStatus | undefined,
         providerId: data.providerId,
+        scheduledAt: data.scheduledAt,
+        quoteAmount: data.quoteAmount,
+        proposedQuoteAmount: data.proposedQuoteAmount,
+        proposedQuoteReason: data.proposedQuoteReason,
+        proposedQuoteStatus: data.proposedQuoteStatus as import("../generated/prisma/client.js").QuoteProposalStatus | undefined,
+        intakePhotos: data.intakePhotos ?? undefined,
+        intakeAnswers: data.intakeAnswers ?? undefined,
+        contactRevealedAt: data.contactRevealedAt,
         completionPinHash: data.completionPinHash,
         completionPinExpiresAt: data.completionPinExpiresAt,
         matchingExpiresAt: data.matchingExpiresAt,
@@ -605,6 +750,70 @@ class PrismaStore implements IStore {
     return requests.map((request) => this.mapRequest(request));
   }
 
+  async listScheduledRequestsForProvider(providerId: string, from: Date, to: Date): Promise<StoredRequest[]> {
+    const requests = await this.prisma.roadsideRequest.findMany({
+      where: {
+        providerId,
+        scheduledAt: { gte: from, lt: to },
+      },
+      orderBy: { scheduledAt: "asc" },
+    });
+    return requests.map((request) => this.mapRequest(request));
+  }
+
+  async listBookedScheduleStarts(
+    providerId: string,
+    from: Date,
+    to: Date,
+    excludeRequestId?: string
+  ): Promise<Date[]> {
+    const requests = await this.prisma.roadsideRequest.findMany({
+      where: {
+        providerId,
+        scheduledAt: { gte: from, lt: to },
+        status: { notIn: ["COMPLETED", "CANCELLED"] },
+        ...(excludeRequestId ? { id: { not: excludeRequestId } } : {}),
+      },
+      select: { scheduledAt: true },
+      orderBy: { scheduledAt: "asc" },
+    });
+    return requests
+      .map((request) => request.scheduledAt)
+      .filter((value): value is Date => value != null);
+  }
+
+  async listAvailabilityWindows(providerId: string): Promise<StoredAvailabilityWindow[]> {
+    const windows = await this.prisma.providerAvailabilityWindow.findMany({
+      where: { providerId },
+      orderBy: [{ dayOfWeek: "asc" }, { startMinutes: "asc" }],
+    });
+    return windows.map((window) => ({
+      dayOfWeek: window.dayOfWeek,
+      startMinutes: window.startMinutes,
+      endMinutes: window.endMinutes,
+    }));
+  }
+
+  async replaceAvailabilityWindows(
+    providerId: string,
+    windows: StoredAvailabilityWindow[]
+  ): Promise<StoredAvailabilityWindow[]> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.providerAvailabilityWindow.deleteMany({ where: { providerId } });
+      if (windows.length > 0) {
+        await tx.providerAvailabilityWindow.createMany({
+          data: windows.map((window) => ({
+            providerId,
+            dayOfWeek: window.dayOfWeek,
+            startMinutes: window.startMinutes,
+            endMinutes: window.endMinutes,
+          })),
+        });
+      }
+    });
+    return this.listAvailabilityWindows(providerId);
+  }
+
   async createProviderSession(providerId: string, tokenHash: string, expiresAt: Date): Promise<void> {
     await this.prisma.providerSession.create({
       data: { providerId, tokenHash, expiresAt },
@@ -668,6 +877,10 @@ class PrismaStore implements IStore {
         name: data.name,
         description: data.description,
         priceRsd: data.priceRsd,
+        priceToRsd: data.priceToRsd,
+        pricingModel: data.pricingModel ?? "FIXED",
+        includesNote: data.includesNote,
+        excludesNote: data.excludesNote,
         active: data.active,
         ...(jobTypeId ? { jobTypeId } : {}),
       } as Parameters<typeof this.prisma.providerService.create>[0]["data"],
@@ -675,16 +888,97 @@ class PrismaStore implements IStore {
     return this.mapProviderService(service);
   }
 
-  async updateProviderService(providerId: string, serviceId: string, data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "active">>): Promise<StoredProviderService | null> {
+  async updateProviderService(
+    providerId: string,
+    serviceId: string,
+    data: Partial<Pick<StoredProviderService, "name" | "description" | "priceRsd" | "priceToRsd" | "pricingModel" | "includesNote" | "excludesNote" | "active">>
+  ): Promise<StoredProviderService | null> {
     const existing = await this.prisma.providerService.findFirst({
       where: { id: serviceId, providerId },
     });
     if (!existing) return null;
     const service = await this.prisma.providerService.update({
       where: { id: serviceId },
-      data,
+      data: {
+        ...data,
+        pricingModel: data.pricingModel as import("../generated/prisma/client.js").ServicePricingModel | undefined,
+      },
     });
     return this.mapProviderService(service);
+  }
+
+  async getProviderSubscription(providerId: string): Promise<StoredProviderSubscription | null> {
+    const row = await this.prisma.providerSubscription.findUnique({ where: { providerId } });
+    if (!row) return null;
+    return {
+      id: row.id,
+      providerId: row.providerId,
+      plan: row.plan as SubscriptionPlanCode,
+      activeFrom: row.activeFrom,
+      activeTo: row.activeTo ?? undefined,
+      zoneCode: row.zoneCode ?? undefined,
+    };
+  }
+
+  async upsertProviderSubscription(
+    providerId: string,
+    data: { plan: SubscriptionPlanCode; activeFrom: Date; activeTo?: Date | null; zoneCode?: string | null }
+  ): Promise<StoredProviderSubscription> {
+    const row = await this.prisma.providerSubscription.upsert({
+      where: { providerId },
+      create: {
+        providerId,
+        plan: data.plan,
+        activeFrom: data.activeFrom,
+        activeTo: data.activeTo ?? null,
+        zoneCode: data.zoneCode ?? null,
+      },
+      update: {
+        plan: data.plan,
+        activeFrom: data.activeFrom,
+        activeTo: data.activeTo ?? null,
+        zoneCode: data.zoneCode ?? null,
+      },
+    });
+    return {
+      id: row.id,
+      providerId: row.providerId,
+      plan: row.plan as SubscriptionPlanCode,
+      activeFrom: row.activeFrom,
+      activeTo: row.activeTo ?? undefined,
+      zoneCode: row.zoneCode ?? undefined,
+    };
+  }
+
+  async getUserBypassStrikes(userId: string): Promise<number> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { bypassStrikeCount: true },
+    });
+    return user?.bypassStrikeCount ?? 0;
+  }
+
+  async incrementUserBypassStrike(userId: string): Promise<{ strikeCount: number; status: string }> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) return { strikeCount: 0, status: "ACTIVE" };
+    const strikeCount = (user.bypassStrikeCount ?? 0) + 1;
+    const status = strikeCount >= 3 ? "FLAGGED" : user.status;
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        bypassStrikeCount: strikeCount,
+        ...(status === "FLAGGED" ? { status: "FLAGGED" } : {}),
+      },
+    });
+    return { strikeCount, status: updated.status };
+  }
+
+  async findUserPhone(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { phone: true },
+    });
+    return user?.phone ?? null;
   }
 
   async deleteProviderService(providerId: string, serviceId: string): Promise<boolean> {
@@ -984,6 +1278,13 @@ class PrismaStore implements IStore {
     currency: string;
     etaMinutes: number;
     providerId: string | null;
+    scheduledAt?: Date | null;
+    proposedQuoteAmount?: { toNumber(): number } | null;
+    proposedQuoteReason?: string | null;
+    proposedQuoteStatus?: string | null;
+    intakePhotos?: unknown;
+    intakeAnswers?: unknown;
+    contactRevealedAt?: Date | null;
     completionPinHash?: string | null;
     completionPinExpiresAt?: Date | null;
     matchingExpiresAt?: Date | null;
@@ -997,6 +1298,15 @@ class PrismaStore implements IStore {
       status: r.status as RequestStatus, quoteAmount: r.quoteAmount.toNumber(),
       currency: r.currency, etaMinutes: r.etaMinutes,
       providerId: r.providerId ?? undefined,
+      scheduledAt: r.scheduledAt ?? undefined,
+      proposedQuoteAmount: r.proposedQuoteAmount?.toNumber(),
+      proposedQuoteReason: r.proposedQuoteReason ?? undefined,
+      proposedQuoteStatus: (r.proposedQuoteStatus as QuoteProposalStatus | null) ?? "NONE",
+      intakePhotos: Array.isArray(r.intakePhotos) ? r.intakePhotos as string[] : undefined,
+      intakeAnswers: r.intakeAnswers && typeof r.intakeAnswers === "object" && !Array.isArray(r.intakeAnswers)
+        ? r.intakeAnswers as Record<string, string>
+        : undefined,
+      contactRevealedAt: r.contactRevealedAt ?? undefined,
       completionPinHash: r.completionPinHash ?? undefined,
       completionPinExpiresAt: r.completionPinExpiresAt ?? undefined,
       matchingExpiresAt: r.matchingExpiresAt ?? undefined,
@@ -1064,6 +1374,10 @@ class PrismaStore implements IStore {
     name: string;
     description: string | null;
     priceRsd: { toNumber(): number };
+    priceToRsd?: { toNumber(): number } | null;
+    pricingModel?: string | null;
+    includesNote?: string | null;
+    excludesNote?: string | null;
     active: boolean;
     createdAt: Date;
     updatedAt: Date;
@@ -1075,6 +1389,10 @@ class PrismaStore implements IStore {
       name: service.name,
       description: service.description ?? undefined,
       priceRsd: service.priceRsd.toNumber(),
+      priceToRsd: service.priceToRsd?.toNumber(),
+      pricingModel: (service.pricingModel as ServicePricingModel | null) ?? "FIXED",
+      includesNote: service.includesNote ?? undefined,
+      excludesNote: service.excludesNote ?? undefined,
       active: service.active,
       createdAt: service.createdAt,
       updatedAt: service.updatedAt,

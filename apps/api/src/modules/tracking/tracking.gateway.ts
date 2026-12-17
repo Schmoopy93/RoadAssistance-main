@@ -16,6 +16,13 @@ export function registerTrackingGateway(io: Server): void {
         socket.emit("tracking.error", { error: "Request tracking not available" });
         return;
       }
+      if (record.scheduledAt) {
+        socket.emit("tracking.error", {
+          error: "Zakazani termini nemaju live praćenje.",
+          code: "SCHEDULED_NO_TRACKING",
+        });
+        return;
+      }
       socket.join(`request:${record.id}`);
 
       const provider = await store.findProviderById(record.providerId);
@@ -57,6 +64,13 @@ export function registerTrackingGateway(io: Server): void {
       const store = await getStore();
       const record = await store.findRequestById(payload?.requestId);
       if (!record || record.status === "COMPLETED" || record.status === "CANCELLED" || !record.providerId) {
+        return;
+      }
+      if (record.scheduledAt) {
+        socket.emit("tracking.error", {
+          error: "Zakazani termini nemaju live praćenje.",
+          code: "SCHEDULED_NO_TRACKING",
+        });
         return;
       }
       if (record.providerId !== sessionProvider.id) {

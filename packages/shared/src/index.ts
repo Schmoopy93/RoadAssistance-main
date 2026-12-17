@@ -21,4 +21,5 @@ export interface CreateRequestInput {
   description?: string;
   location: Coordinates;
   paymentMethodId?: string;
+  scheduledAt?: string;
 }

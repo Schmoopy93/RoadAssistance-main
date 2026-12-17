@@ -8,6 +8,7 @@ import {
   type CatalogItemStatus,
 } from "../../domain/catalog.service.js";
 import { isAdminRequest } from "../../http/admin-auth.js";
+import { prisma } from "../../infrastructure/database/client.js";
 
 const verticalInputSchema = z.object({
   code: z.string().trim().min(2).max(40),
@@ -81,7 +82,7 @@ export function registerCatalogRoutes(router: Router): void {
     return res.json({ verticals });
   });
 
-  router.post("/api/v1/catalog/verticals", (req: Request, res: Response) => {
+  router.post("/api/v1/catalog/verticals", async (req: Request, res: Response) => {
     if (!isAdminRequest(req)) {
       return res.status(403).json({ error: "Catalog admin key required" });
     }
@@ -90,10 +91,30 @@ export function registerCatalogRoutes(router: Router): void {
       return res.status(400).json({ error: "Invalid vertical input", details: parsed.error.flatten() });
     }
     const created = upsertCatalogVertical(parsed.data);
+    try {
+      await prisma.serviceVertical.upsert({
+        where: { code: created.code },
+        create: {
+          code: created.code,
+          label: created.label,
+          hint: created.hint,
+          sortOrder: created.sortOrder,
+          status: created.status,
+        },
+        update: {
+          label: created.label,
+          hint: created.hint,
+          sortOrder: created.sortOrder,
+          status: created.status,
+        },
+      });
+    } catch (error) {
+      console.warn("[catalog] Failed to persist vertical:", (error as Error).message);
+    }
     return res.status(201).json(toVerticalJson(created));
   });
 
-  router.post("/api/v1/catalog/job-types", (req: Request, res: Response) => {
+  router.post("/api/v1/catalog/job-types", async (req: Request, res: Response) => {
     if (!isAdminRequest(req)) {
       return res.status(403).json({ error: "Catalog admin key required" });
     }
@@ -103,6 +124,35 @@ export function registerCatalogRoutes(router: Router): void {
     }
     try {
       const created = upsertCatalogJobType(parsed.data);
+      try {
+        const vertical = await prisma.serviceVertical.findUnique({
+          where: { code: created.verticalCode },
+        });
+        if (vertical) {
+          await prisma.serviceJobType.upsert({
+            where: { code: created.code },
+            create: {
+              verticalId: vertical.id,
+              code: created.code,
+              label: created.label,
+              hint: created.hint,
+              legacyValue: created.legacyValue,
+              sortOrder: created.sortOrder,
+              status: created.status,
+            },
+            update: {
+              verticalId: vertical.id,
+              label: created.label,
+              hint: created.hint,
+              legacyValue: created.legacyValue,
+              sortOrder: created.sortOrder,
+              status: created.status,
+            },
+          });
+        }
+      } catch (error) {
+        console.warn("[catalog] Failed to persist job type:", (error as Error).message);
+      }
       return res.status(201).json(toJobTypeJson(created));
     } catch (error) {
       return res.status(400).json({
