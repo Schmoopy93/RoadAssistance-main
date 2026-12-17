@@ -6,10 +6,10 @@ export function formatServicePriceLabel(service: {
   pricingModel?: ServicePricingModel;
 }): string {
   const model = service.pricingModel ?? "FIXED";
-  const from = service.priceRsd.toLocaleString("sr-RS");
+  const from = service.priceRsd.toLocaleString("sr-Latn-RS");
   if (model === "FROM") return `od ${from} RSD`;
   if (model === "RANGE" && service.priceToRsd != null) {
-    return `${from}–${service.priceToRsd.toLocaleString("sr-RS")} RSD`;
+    return `${from}–${service.priceToRsd.toLocaleString("sr-Latn-RS")} RSD`;
   }
   return `${from} RSD`;
 }

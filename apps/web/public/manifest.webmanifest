@@ -5,9 +5,10 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#0a0f1e",
   "theme_color": "#0a0f1e",
-  "lang": "sr-RS",
+  "lang": "sr-Latn-RS",
   "dir": "ltr",
   "categories": ["lifestyle", "business", "utilities"],
   "icons": [

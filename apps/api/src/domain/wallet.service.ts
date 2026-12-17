@@ -493,7 +493,7 @@ export class InsufficientCreditsError extends Error {
 
   constructor(providerId: string, required: number, available: number) {
     super(
-      `Nemate dovoljno kredita za ovu akciju. Potrebno ${required.toLocaleString("sr-RS")} RSD, dostupno ${available.toLocaleString("sr-RS")} RSD. Dopunite novčanik.`
+      `Nemate dovoljno kredita za ovu akciju. Potrebno ${required.toLocaleString("sr-Latn-RS")} RSD, dostupno ${available.toLocaleString("sr-Latn-RS")} RSD. Dopunite novčanik.`
     );
     this.name = "InsufficientCreditsError";
     this.providerId = providerId;

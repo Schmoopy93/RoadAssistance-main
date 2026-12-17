@@ -7,6 +7,7 @@ const API_URL =
   || (import.meta.env.PROD ? "" : "http://localhost:4000");
 
 const ADMIN_KEY_STORAGE = "krecem.adminKey";
+const APP_LOCALE = "sr-Latn-RS";
 
 type VerificationFilter = "PENDING" | "VERIFIED" | "REJECTED" | "ALL";
 type AdminTab = "providers" | "catalog";
@@ -326,7 +327,7 @@ export default function AdminApp() {
       if (decision === "VERIFIED") {
         toast.success(
           data.welcomeBonusRsd
-            ? `Odobreno. Welcome bonus: ${data.welcomeBonusRsd.toLocaleString("sr-RS")} RSD.`
+            ? `Odobreno. Welcome bonus: ${data.welcomeBonusRsd.toLocaleString(APP_LOCALE)} RSD.`
             : "Majstor je odobren."
         );
       } else {
@@ -379,7 +380,7 @@ export default function AdminApp() {
       const snapshot = await response.json() as WalletSnapshot;
       setWallets((current) => ({ ...current, [providerId]: snapshot }));
       setTopupAmount((current) => ({ ...current, [providerId]: "" }));
-      toast.success(`Dopunjeno ${amount.toLocaleString("sr-RS")} RSD.`);
+      toast.success(`Dopunjeno ${amount.toLocaleString(APP_LOCALE)} RSD.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Dopuna nije uspela.");
     } finally {
@@ -545,7 +546,7 @@ export default function AdminApp() {
                             : "nema ocena"}
                         </span>
                         {provider.createdAt && (
-                          <span>{new Date(provider.createdAt).toLocaleString("sr-RS")}</span>
+                          <span>{new Date(provider.createdAt).toLocaleString(APP_LOCALE)}</span>
                         )}
                       </div>
 
@@ -599,11 +600,11 @@ export default function AdminApp() {
                         <div className="admin-wallet">
                           <div>
                             <span>Dostupno</span>
-                            <strong>{wallet.availableCredits.toLocaleString("sr-RS")} RSD</strong>
+                            <strong>{wallet.availableCredits.toLocaleString(APP_LOCALE)} RSD</strong>
                           </div>
                           <div>
                             <span>Rezervisano</span>
-                            <strong>{wallet.reservedCredits.toLocaleString("sr-RS")} RSD</strong>
+                            <strong>{wallet.reservedCredits.toLocaleString(APP_LOCALE)} RSD</strong>
                           </div>
                           <div className="admin-wallet__topup">
                             <input

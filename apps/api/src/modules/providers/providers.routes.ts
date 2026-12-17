@@ -767,10 +767,10 @@ export function registerProviderRoutes(router: Router): void {
       message: autoVerify
         ? acceptedCategories.length
           ? welcomeBonusGranted
-            ? `Nalog je kreiran. Dobili ste ${wallet.WELCOME_BONUS_RSD.toLocaleString("sr-RS")} RSD welcome bonus. Objavi cene za izabrane poslove da biste primali zahteve.`
+            ? `Nalog je kreiran. Dobili ste ${wallet.WELCOME_BONUS_RSD.toLocaleString("sr-Latn-RS")} RSD welcome bonus. Objavi cene za izabrane poslove da biste primali zahteve.`
             : "Nalog je kreiran. Objavi cene za izabrane poslove da biste primali zahteve."
           : welcomeBonusGranted
-            ? `Nalog je kreiran. Dobili ste ${wallet.WELCOME_BONUS_RSD.toLocaleString("sr-RS")} RSD welcome bonus. Dopunite profil sa bar jednom veštinom da primate zahteve.`
+            ? `Nalog je kreiran. Dobili ste ${wallet.WELCOME_BONUS_RSD.toLocaleString("sr-Latn-RS")} RSD welcome bonus. Dopunite profil sa bar jednom veštinom da primate zahteve.`
             : "Nalog je kreiran. Dopunite profil sa bar jednom veštinom da primate zahteve."
         : "Nalog je kreiran i čeka verifikaciju administratora. Welcome bonus stiže tek posle odobrenja.",
     });

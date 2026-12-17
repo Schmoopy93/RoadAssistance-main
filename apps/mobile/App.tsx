@@ -90,7 +90,7 @@ export default function App() {
         </TouchableOpacity>
         {quote && (
           <View style={styles.quote}>
-            <View><Text style={styles.quoteValue}>{quote.amount.toLocaleString("sr-RS")} RSD</Text><Text style={styles.quoteLabel}>Fiksna cena</Text></View>
+            <View><Text style={styles.quoteValue}>{quote.amount.toLocaleString("sr-Latn-RS")} RSD</Text><Text style={styles.quoteLabel}>Fiksna cena</Text></View>
             <View><Text style={styles.quoteValue}>{quote.etaMinutes} min</Text><Text style={styles.quoteLabel}>Procena dolaska</Text></View>
           </View>
         )}

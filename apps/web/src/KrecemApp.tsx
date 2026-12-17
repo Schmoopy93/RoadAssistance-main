@@ -10,6 +10,7 @@ const API_URL =
   || (import.meta.env.PROD ? "" : "http://localhost:4000");
 const ACTIVE_REQUEST_KEY = "pnp.activeRequest";
 const COOKIE_CONSENT_KEY = "pnp.cookieConsent";
+const APP_LOCALE = "sr-Latn-RS";
 
 type CookieConsent = "all" | "essential";
 
@@ -106,7 +107,7 @@ const ROUTE_SEO: Record<string, {
     keywords: "prijava majstora, registracija majstora, posao za majstore, Krećem",
   },
   dashboard: {
-    title: "Dashboard — Krećem",
+    title: "Radni prostor — Krećem",
     description: "Radni prostor majstora: zahtevi, usluge, profil i novčanik.",
   },
   requests: {
@@ -161,7 +162,7 @@ function buildRouteJsonLd(route: string, title: string, description: string, url
       url: SITE_URL,
       name: SITE_NAME,
       description: "Majstori i lokalne usluge u Srbiji — cena unapred, praćenje uživo.",
-      inLanguage: "sr-RS",
+      inLanguage: APP_LOCALE,
       publisher: { "@id": `${SITE_URL}/#organization` },
     },
   ];
@@ -175,7 +176,7 @@ function buildRouteJsonLd(route: string, title: string, description: string, url
       applicationCategory: "LifestyleApplication",
       operatingSystem: "Web",
       browserRequirements: "Requires JavaScript",
-      inLanguage: "sr-RS",
+      inLanguage: APP_LOCALE,
       isAccessibleForFree: true,
       description,
       offers: {
@@ -207,7 +208,7 @@ function buildRouteJsonLd(route: string, title: string, description: string, url
       name: title,
       description,
       isPartOf: { "@id": `${SITE_URL}/#website` },
-      inLanguage: "sr-RS",
+      inLanguage: APP_LOCALE,
       about: { "@id": `${SITE_URL}/#organization` },
     });
     if (route === "about" || route === "cookies" || route === "login") {
@@ -774,10 +775,10 @@ interface ProviderService {
 function formatServicePrice(service: Pick<ProviderService, "priceRsd" | "priceToRsd" | "pricingModel" | "priceLabel">) {
   if (service.priceLabel) return service.priceLabel;
   const model = service.pricingModel ?? "FIXED";
-  const from = service.priceRsd.toLocaleString("sr-RS");
+  const from = service.priceRsd.toLocaleString(APP_LOCALE);
   if (model === "FROM") return `od ${from} RSD`;
   if (model === "RANGE" && service.priceToRsd != null) {
-    return `${from}–${service.priceToRsd.toLocaleString("sr-RS")} RSD`;
+    return `${from}–${service.priceToRsd.toLocaleString(APP_LOCALE)} RSD`;
   }
   return `${from} RSD`;
 }
@@ -1976,7 +1977,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         await refreshOpenRequests();
         const label = categoryLabel(catalogJobsRef.current, payload.category);
         const amount = payload.quote?.amount != null
-          ? payload.quote.amount.toLocaleString("sr-RS")
+          ? payload.quote.amount.toLocaleString(APP_LOCALE)
           : null;
         notifyHelperRef.current(
           amount ? `Novi zahtev: ${label} · ${amount} RSD` : `Novi zahtev: ${label}`,
@@ -2001,7 +2002,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       void refreshOpenRequests();
       const serviceName = payload.service?.name?.trim() || "Zahtev";
       const price = payload.service?.priceRsd != null
-        ? payload.service.priceRsd.toLocaleString("sr-RS")
+        ? payload.service.priceRsd.toLocaleString(APP_LOCALE)
         : null;
       notifyHelperRef.current(
         scheduled
@@ -3118,7 +3119,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       if (!response.ok) throw new Error(await readError(response));
       await refreshWallet(helperProfile.id);
       setTopupStep("success");
-      toast.success(`Novčanik dopunjen: +${amount.toLocaleString("sr-RS")} RSD`);
+      toast.success(`Novčanik dopunjen: +${amount.toLocaleString(APP_LOCALE)} RSD`);
     } catch (error) {
       setTopupStep("details");
       toast.error(error instanceof Error ? error.message : "Simulacija dopune nije uspela.");
@@ -3202,7 +3203,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       }
       toast.success(
         (data.welcomeBonusRsd ?? 0) > 0
-          ? `Nalog je kreiran. Welcome bonus: ${data.welcomeBonusRsd!.toLocaleString("sr-RS")} RSD.`
+          ? `Nalog je kreiran. Welcome bonus: ${data.welcomeBonusRsd!.toLocaleString(APP_LOCALE)} RSD.`
           : (data.message ?? "Nalog je kreiran. Hajde da završimo podešavanje.")
       );
       navigate("/dashboard");
@@ -3805,7 +3806,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
   const homeNavLabel = requestId && route === "home" && screen !== "home" ? "Moj zahtev" : "Početna";
   const masterNavActive = route === "login" || (loggedInAsMaster && route !== "about" && route !== "cookies");
-  const masterNavLabel = helperProfile ? "Dashboard" : "Za majstore";
+  const masterNavLabel = helperProfile ? "Radni prostor" : "Za majstore";
 
   return (
     <div className={`app app--${mode}${mobileNavOpen ? " app--nav-open" : ""}`}>
@@ -3844,18 +3845,32 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             Dostupno 24/7
           </div>
 
-          <button
-            type="button"
-            className={mobileNavOpen ? "topbar-menu-btn topbar-menu-btn--open" : "topbar-menu-btn"}
-            aria-label={mobileNavOpen ? "Zatvori meni" : "Otvori meni"}
-            aria-expanded={mobileNavOpen}
-            aria-controls="mobile-nav"
-            onClick={() => setMobileNavOpen((open) => !open)}
-          >
-            <span />
-            <span />
-            <span />
-          </button>
+          <div className="topbar__end">
+            {loggedInAsMaster && (
+              <button
+                type="button"
+                className="topbar-logout"
+                onClick={() => {
+                  closeMobileNav();
+                  logoutHelper();
+                }}
+              >
+                Odjava
+              </button>
+            )}
+            <button
+              type="button"
+              className={mobileNavOpen ? "topbar-menu-btn topbar-menu-btn--open" : "topbar-menu-btn"}
+              aria-label={mobileNavOpen ? "Zatvori meni" : "Otvori meni"}
+              aria-expanded={mobileNavOpen}
+              aria-controls="mobile-nav"
+              onClick={() => setMobileNavOpen((open) => !open)}
+            >
+              <span />
+              <span />
+              <span />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -3887,12 +3902,6 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               onClick={() => { closeMobileNav(); navigate(helperProfile ? "/dashboard" : "/login"); }}
             >
               {masterNavLabel}
-            </button>
-            <button
-              className={route === "cookies" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
-              onClick={() => { closeMobileNav(); navigate("/cookies"); }}
-            >
-              Kolačići
             </button>
             <div className="top-nav-drawer__trust">
               <span className="trust-dot" />
@@ -4177,7 +4186,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             onClick={(event) => event.stopPropagation()}
           >
             <div className="providers-sheet__grab" aria-hidden="true" />
-            <div className="request-modal__head providers-sheet__head">
+            <div className="request-modal__head request-modal__head--bar providers-sheet__head">
               <div>
                 <span className="form-kicker">{homeVertical?.label || "Usluga"}</span>
                 <h2 id="providers-modal-title">Dostupni majstori</h2>
@@ -4188,7 +4197,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
               <button
                 type="button"
-                className="icon-button"
+                className="icon-button request-modal__close"
                 aria-label="Zatvori listu majstora"
                 onClick={() => setCategory("")}
               >
@@ -4300,7 +4309,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             aria-labelledby="request-modal-title"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="request-modal__head">
+            <div className="request-modal__head request-modal__head--bar">
               <div className="request-modal__identity">
                 <ProfileAvatar
                   name={selectedProviderService.provider.name}
@@ -4321,6 +4330,18 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   </p>
                 </div>
               </div>
+              <button
+                type="button"
+                className="icon-button request-modal__close"
+                aria-label="Zatvori"
+                disabled={loading}
+                onClick={() => {
+                  setSelectedProviderService(null);
+                  setSelectedSlot(null);
+                }}
+              >
+                ×
+              </button>
             </div>
 
             <div className="provider-preview">
@@ -4432,7 +4453,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <div className="schedule-picker__slots">
                     {availableSlots.slice(0, 24).map((slot) => {
                       const date = new Date(slot);
-                      const label = date.toLocaleString("sr-RS", {
+                      const label = date.toLocaleString(APP_LOCALE, {
                         weekday: "short",
                         day: "numeric",
                         month: "short",
@@ -4800,7 +4821,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </li>
               <li>
                 <span className="about-icon about-icon--sm" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5" width="17" height="14" rx="2.5" stroke="currentColor" strokeWidth="1.8"/><path d="M3.5 9.5h17" stroke="currentColor" strokeWidth="1.8"/></svg></span>
-                <strong>Dashboard</strong>
+                <strong>Radni prostor</strong>
                 <span>Inbox, metrike, prihvatanje i istorija poslova.</span>
               </li>
               <li>
@@ -4980,7 +5001,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             )}
             <div className="quote-grid">
               <div>
-                <div className="mega">{quote.amount.toLocaleString("sr-RS")} RSD</div>
+                <div className="mega">{quote.amount.toLocaleString(APP_LOCALE)} RSD</div>
                 <div className="muted">Fiksna cena</div>
               </div>
               <div>
@@ -4997,11 +5018,39 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         )}
 
         {customerOtpOpen && (
-          <div className="request-modal-backdrop" role="dialog" aria-modal="true" aria-label="Prijava SMS kodom">
-            <section className="request-modal">
-              <div className="request-modal__head">
-                <h2>Prijava</h2>
-                <p>Potvrdite broj telefona da biste poslali zahtev.</p>
+          <div
+            className="request-modal-backdrop"
+            role="presentation"
+            onClick={() => {
+              if (customerOtpBusy) return;
+              setCustomerOtpOpen(false);
+              setPendingSendAfterAuth(false);
+            }}
+          >
+            <section
+              className="request-modal anim-pop"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Prijava SMS kodom"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="request-modal__head request-modal__head--bar">
+                <div>
+                  <h2>Prijava</h2>
+                  <p>Potvrdite broj telefona da biste poslali zahtev.</p>
+                </div>
+                <button
+                  type="button"
+                  className="icon-button request-modal__close"
+                  aria-label="Zatvori"
+                  disabled={customerOtpBusy}
+                  onClick={() => {
+                    setCustomerOtpOpen(false);
+                    setPendingSendAfterAuth(false);
+                  }}
+                >
+                  ×
+                </button>
               </div>
               {customerOtpStep === "phone" ? (
                 <label className="field">
@@ -5101,7 +5150,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               <div className="detail-table__row" role="row">
                 <span role="cell">Cena</span>
                 <strong role="cell">
-                  {(selectedProviderService?.service.priceRsd ?? completedAmount).toLocaleString("sr-RS")} RSD
+                  {(selectedProviderService?.service.priceRsd ?? completedAmount).toLocaleString(APP_LOCALE)} RSD
                 </strong>
               </div>
               <div className="detail-table__row" role="row">
@@ -5161,7 +5210,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <span role="cell">Termin</span>
                 <strong role="cell">
                   {bookedScheduledAt
-                    ? new Date(bookedScheduledAt).toLocaleString("sr-RS", {
+                    ? new Date(bookedScheduledAt).toLocaleString(APP_LOCALE, {
                         weekday: "short",
                         day: "numeric",
                         month: "short",
@@ -5186,7 +5235,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
               <div className="detail-table__row" role="row">
                 <span role="cell">Cena</span>
-                <strong role="cell">{completedAmount.toLocaleString("sr-RS")} RSD</strong>
+                <strong role="cell">{completedAmount.toLocaleString(APP_LOCALE)} RSD</strong>
               </div>
               <div className="detail-table__row" role="row">
                 <span role="cell">Adresa</span>
@@ -5213,7 +5262,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             {quoteProposal?.status === "PENDING" && (
               <div className="quote-revision">
                 <span className="form-kicker">Predložena doplata</span>
-                <h3>{quoteProposal.amount.toLocaleString("sr-RS")} RSD</h3>
+                <h3>{quoteProposal.amount.toLocaleString(APP_LOCALE)} RSD</h3>
                 <p>{quoteProposal.reason || "Majstor predlaže veći iznos."}</p>
                 <div className="quote-revision__actions">
                   <button className="btn btn--primary" disabled={loading} onClick={() => void decideQuoteRevision("accept")}>
@@ -5282,7 +5331,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <span>Ažurirano</span>
                   <strong>
                     {tracking?.updatedAt
-                      ? new Date(tracking.updatedAt).toLocaleTimeString("sr-RS", { hour: "2-digit", minute: "2-digit" })
+                      ? new Date(tracking.updatedAt).toLocaleTimeString(APP_LOCALE, { hour: "2-digit", minute: "2-digit" })
                       : "čeka GPS"}
                   </strong>
                 </article>
@@ -5331,7 +5380,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             {quoteProposal?.status === "PENDING" && (
               <div className="quote-revision">
                 <span className="form-kicker">Predložena doplata</span>
-                <h3>{quoteProposal.amount.toLocaleString("sr-RS")} RSD</h3>
+                <h3>{quoteProposal.amount.toLocaleString(APP_LOCALE)} RSD</h3>
                 <p>{quoteProposal.reason || "Majstor predlaže veći iznos pre nastavka rada."}</p>
                 <div className="quote-revision__actions">
                   <button className="btn btn--primary" disabled={loading} onClick={() => void decideQuoteRevision("accept")}>
@@ -5386,7 +5435,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             <h2>Hvala</h2>
             <p className="muted">Usluga {activeServiceLabel} je uspešno završena.</p>
             {completedAmount > 0 && (
-              <div className="mega">{completedAmount.toLocaleString("sr-RS")} RSD</div>
+              <div className="mega">{completedAmount.toLocaleString(APP_LOCALE)} RSD</div>
             )}
             {ratingPersisted && rating > 0 ? (
               <p className="complete-rating-note">Vaša ocena: {"★".repeat(rating)}{"☆".repeat(5 - rating)} ({rating}/5)</p>
@@ -5513,7 +5562,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   <span>{providerRoleLabel(helperProfile.type, helperProfile.tier)}</span>
                 </div>
               </div>
-              <nav className="dashboard-nav" aria-label="Dashboard navigacija">
+              <nav className="dashboard-nav" aria-label="Navigacija radnog prostora">
                 {([
                   ["overview", "Pregled", "01"],
                   ["requests", "Zahtevi", "02"],
@@ -5542,7 +5591,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
             <div className="dashboard-main">
               <header className="dashboard-header">
-                <div>
+                <div className="dashboard-header__title">
                   <span className="form-kicker">Vaš radni prostor</span>
                   <h2>{dashboardTab === "overview" ? `Zdravo, ${helperProfile.name.split(" ")[0]}` : ({
                     requests: "Zahtevi",
@@ -5563,7 +5612,6 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       ? "Na poslu"
                       : helperOnline ? "Dostupan" : "Nedostupan"}
                   </button>
-                  <button className="dashboard-logout dashboard-logout--mobile" onClick={logoutHelper}>Odjava</button>
                 </div>
               </header>
 
@@ -5660,7 +5708,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       onClick={() => navigate("/dashboard/wallet")}
                     >
                       <span>Novčanik</span>
-                      <strong>{wallet ? wallet.availableCredits.toLocaleString("sr-RS") : "—"}</strong>
+                      <strong>{wallet ? wallet.availableCredits.toLocaleString(APP_LOCALE) : "—"}</strong>
                       <small>RSD dostupno · otvori</small>
                     </button>
                     <article>
@@ -5724,7 +5772,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                                   {formatDistanceKm(distanceKm)}
                                   {relative ? ` · ${relative}` : ""}
                                   {item.scheduledAt
-                                    ? ` · termin ${new Date(item.scheduledAt).toLocaleString("sr-RS", {
+                                    ? ` · termin ${new Date(item.scheduledAt).toLocaleString(APP_LOCALE, {
                                         day: "numeric",
                                         month: "short",
                                         hour: "2-digit",
@@ -5737,7 +5785,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                                 </small>
                               </div>
                               <div className="request-row__price">
-                                <strong>{item.quoteAmount.toLocaleString("sr-RS")}</strong>
+                                <strong>{item.quoteAmount.toLocaleString(APP_LOCALE)}</strong>
                                 <small>{item.currency || "RSD"}</small>
                               </div>
                             </div>
@@ -5784,9 +5832,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         ←
                       </button>
                       <strong className="calendar-nav__range">
-                        {calendarWeekStart.toLocaleDateString("sr-RS", { day: "numeric", month: "short" })}
+                        {calendarWeekStart.toLocaleDateString(APP_LOCALE, { day: "numeric", month: "short" })}
                         {" – "}
-                        {addDays(calendarWeekStart, 6).toLocaleDateString("sr-RS", { day: "numeric", month: "short" })}
+                        {addDays(calendarWeekStart, 6).toLocaleDateString(APP_LOCALE, { day: "numeric", month: "short" })}
                       </strong>
                       <button
                         type="button"
@@ -5822,7 +5870,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         <article className="calendar-day" key={dayKey}>
                           <header>
                             <strong>{WEEKDAY_LABELS[day.getDay()]}</strong>
-                            <span>{day.toLocaleDateString("sr-RS", { day: "numeric", month: "short" })}</span>
+                            <span>{day.toLocaleDateString(APP_LOCALE, { day: "numeric", month: "short" })}</span>
                           </header>
                           <div className="calendar-day__body">
                             {items.length === 0 ? (
@@ -5833,13 +5881,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                                   <div className="calendar-event__top">
                                     <strong>
                                       {item.scheduledAt
-                                        ? new Date(item.scheduledAt).toLocaleTimeString("sr-RS", {
+                                        ? new Date(item.scheduledAt).toLocaleTimeString(APP_LOCALE, {
                                             hour: "2-digit",
                                             minute: "2-digit",
                                           })
                                         : "—"}
                                     </strong>
-                                    <em>{item.quoteAmount.toLocaleString("sr-RS")} RSD</em>
+                                    <em>{item.quoteAmount.toLocaleString(APP_LOCALE)} RSD</em>
                                   </div>
                                   <span className="calendar-event__title" title={categoryLabel(catalogJobs, item.category)}>
                                     {categoryLabel(catalogJobs, item.category)}
@@ -5953,18 +6001,18 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                             <strong>{categoryLabel(catalogJobs, item.category)}</strong>
                             <small>
                               {item.scheduledAt
-                                ? `Termin ${new Date(item.scheduledAt).toLocaleString("sr-RS", {
+                                ? `Termin ${new Date(item.scheduledAt).toLocaleString(APP_LOCALE, {
                                     day: "numeric",
                                     month: "short",
                                     hour: "2-digit",
                                     minute: "2-digit",
                                   })}`
-                                : new Date(item.createdAt).toLocaleDateString("sr-RS")}
+                                : new Date(item.createdAt).toLocaleDateString(APP_LOCALE)}
                             </small>
                           </div>
                           <span className={`request-status request-status--${item.status.toLowerCase()}`}>{item.status}</span>
                           <div className="request-row__price">
-                            <strong>{item.quoteAmount.toLocaleString("sr-RS")}</strong>
+                            <strong>{item.quoteAmount.toLocaleString(APP_LOCALE)}</strong>
                             <small>RSD</small>
                           </div>
                         </div>
@@ -5991,7 +6039,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                                 />
                               </label>
                               <button
-                                className="btn btn--ghost btn--sm"
+                                type="button"
+                                className="btn btn--ghost btn--sm quote-propose__submit"
                                 disabled={helperBusyId === item.id}
                                 onClick={() => void proposeQuoteRevision(item.id)}
                               >
@@ -5999,7 +6048,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                               </button>
                             </div>
                             <button
-                              className="btn btn--primary btn--sm"
+                              type="button"
+                              className="btn btn--primary request-card__complete"
                               disabled={helperBusyId === item.id}
                               onClick={() => void selfCompleteRequest(item.id)}
                             >
@@ -6025,111 +6075,6 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       <p className="note">Korak 2: objavite bar jednu uslugu sa cenom, zatim uključite dostupnost.</p>
                     </div>
                   )}
-                  <section className="dashboard-card dashboard-card--services-list">
-                    <div className="dashboard-card__head">
-                      <div>
-                        <span className="form-kicker">Cenovnik</span>
-                        <h3>Moje usluge</h3>
-                        <p className="dashboard-card__lede">
-                          Cene koje vide klijenti. Fiksno, „od“ ili raspon — jasno i bez iznenađenja.
-                        </p>
-                      </div>
-                      <span className="status-chip">
-                        {providerServices.filter((item) => item.active).length} aktivnih · {providerServices.length} ukupno
-                      </span>
-                    </div>
-                    {providerServices.length === 0 && (
-                      <div className="empty-state empty-state--premium">
-                        <strong>Još nema usluga</strong>
-                        <p>Objavite prvu uslugu da vas vozači vide u katalogu.</p>
-                      </div>
-                    )}
-                    <div className="service-list-stack">
-                      {providerServices.map((service) => (
-                        <article className={`service-card${service.active ? "" : " service-card--off"}`} key={service.id}>
-                          <div className="service-card__body">
-                            <div className="service-card__title">
-                              <strong>{service.name}</strong>
-                              <span className={service.active ? "status-chip status-chip--on" : "status-chip"}>
-                                {service.active ? "Aktivna" : "Neaktivna"}
-                              </span>
-                            </div>
-                            <p>{service.description || "Bez dodatnog opisa"}</p>
-                          </div>
-                          <div className="service-card__footer">
-                            {editingServiceId === service.id ? (
-                              <div className="service-card__price-edit">
-                                <input
-                                  type="number"
-                                  min={1}
-                                  step={50}
-                                  value={editingServicePrice}
-                                  onChange={(e) =>
-                                    setEditingServicePrice(
-                                      e.target.value === "" ? "" : Number(e.target.value)
-                                    )
-                                  }
-                                  aria-label="Nova cena usluge"
-                                />
-                                <span>RSD</span>
-                                <button
-                                  className="btn btn--primary btn--sm"
-                                  disabled={loading || editingServicePrice === ""}
-                                  onClick={() =>
-                                    void updateServicePrice(
-                                      service,
-                                      Number(editingServicePrice)
-                                    )
-                                  }
-                                >
-                                  Sačuvaj
-                                </button>
-                                <button
-                                  className="btn btn--ghost btn--sm"
-                                  onClick={() => {
-                                    setEditingServiceId(null);
-                                    setEditingServicePrice("");
-                                  }}
-                                >
-                                  Otkaži
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="service-card__price">
-                                <strong>{formatServicePrice(service)}</strong>
-                                <span>{service.pricingModel === "FIXED" || !service.pricingModel ? "RSD" : ""}</span>
-                                <button
-                                  type="button"
-                                  className="service-card__price-edit-btn"
-                                  onClick={() => {
-                                    setEditingServiceId(service.id);
-                                    setEditingServicePrice(service.priceRsd);
-                                  }}
-                                >
-                                  Izmeni
-                                </button>
-                              </div>
-                            )}
-                            <div className="service-card__actions">
-                              <button
-                                className={service.active ? "btn btn--ghost btn--sm" : "btn btn--secondary btn--sm"}
-                                onClick={() => void toggleProviderService(service)}
-                              >
-                                {service.active ? "Deaktiviraj" : "Aktiviraj"}
-                              </button>
-                              <button
-                                className="btn btn--danger btn--sm"
-                                onClick={() => void deleteProviderService(service.id)}
-                              >
-                                Obriši
-                              </button>
-                            </div>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-                  </section>
-
                   <section className="dashboard-card dashboard-card--service-form">
                     <div className="dashboard-card__head">
                       <div>
@@ -6254,6 +6199,111 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                           </button>
                         </>
                       )}
+                    </div>
+                  </section>
+
+                  <section className="dashboard-card dashboard-card--services-list">
+                    <div className="dashboard-card__head">
+                      <div>
+                        <span className="form-kicker">Cenovnik</span>
+                        <h3>Moje usluge</h3>
+                        <p className="dashboard-card__lede">
+                          Cene koje vide klijenti. Fiksno, „od“ ili raspon — jasno i bez iznenađenja.
+                        </p>
+                      </div>
+                      <span className="status-chip">
+                        {providerServices.filter((item) => item.active).length} aktivnih · {providerServices.length} ukupno
+                      </span>
+                    </div>
+                    {providerServices.length === 0 && (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Još nema usluga</strong>
+                        <p>Objavite prvu uslugu da vas vozači vide u katalogu.</p>
+                      </div>
+                    )}
+                    <div className="service-list-stack">
+                      {providerServices.map((service) => (
+                        <article className={`service-card${service.active ? "" : " service-card--off"}`} key={service.id}>
+                          <div className="service-card__body">
+                            <div className="service-card__title">
+                              <strong>{service.name}</strong>
+                              <span className={service.active ? "status-chip status-chip--on" : "status-chip"}>
+                                {service.active ? "Aktivna" : "Neaktivna"}
+                              </span>
+                            </div>
+                            <p>{service.description || "Bez dodatnog opisa"}</p>
+                          </div>
+                          <div className="service-card__footer">
+                            {editingServiceId === service.id ? (
+                              <div className="service-card__price-edit">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  step={50}
+                                  value={editingServicePrice}
+                                  onChange={(e) =>
+                                    setEditingServicePrice(
+                                      e.target.value === "" ? "" : Number(e.target.value)
+                                    )
+                                  }
+                                  aria-label="Nova cena usluge"
+                                />
+                                <span>RSD</span>
+                                <button
+                                  className="btn btn--primary btn--sm"
+                                  disabled={loading || editingServicePrice === ""}
+                                  onClick={() =>
+                                    void updateServicePrice(
+                                      service,
+                                      Number(editingServicePrice)
+                                    )
+                                  }
+                                >
+                                  Sačuvaj
+                                </button>
+                                <button
+                                  className="btn btn--ghost btn--sm"
+                                  onClick={() => {
+                                    setEditingServiceId(null);
+                                    setEditingServicePrice("");
+                                  }}
+                                >
+                                  Otkaži
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="service-card__price">
+                                <strong>{formatServicePrice(service)}</strong>
+                                <span>{service.pricingModel === "FIXED" || !service.pricingModel ? "RSD" : ""}</span>
+                                <button
+                                  type="button"
+                                  className="service-card__price-edit-btn"
+                                  onClick={() => {
+                                    setEditingServiceId(service.id);
+                                    setEditingServicePrice(service.priceRsd);
+                                  }}
+                                >
+                                  Izmeni
+                                </button>
+                              </div>
+                            )}
+                            <div className="service-card__actions">
+                              <button
+                                className={service.active ? "btn btn--ghost btn--sm" : "btn btn--secondary btn--sm"}
+                                onClick={() => void toggleProviderService(service)}
+                              >
+                                {service.active ? "Deaktiviraj" : "Aktiviraj"}
+                              </button>
+                              <button
+                                className="btn btn--danger btn--sm"
+                                onClick={() => void deleteProviderService(service.id)}
+                              >
+                                Obriši
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      ))}
                     </div>
                   </section>
                 </div>
@@ -6478,13 +6528,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     <div className="detail-table__row">
                       <span>Dostupno</span>
                       <strong className="detail-table__accent">
-                        {wallet ? `${wallet.availableCredits.toLocaleString("sr-RS")} RSD` : "—"}
+                        {wallet ? `${wallet.availableCredits.toLocaleString(APP_LOCALE)} RSD` : "—"}
                       </strong>
                     </div>
                     <div className="detail-table__row">
                       <span>Rezervisano (RESERVE)</span>
                       <strong>
-                        {wallet ? `${wallet.reservedCredits.toLocaleString("sr-RS")} RSD` : "—"}
+                        {wallet ? `${wallet.reservedCredits.toLocaleString(APP_LOCALE)} RSD` : "—"}
                       </strong>
                     </div>
                   </div>
@@ -6497,7 +6547,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         providerServices.find((item) => item.active)?.priceRsd
                         ?? providerServices[0]?.priceRsd
                         ?? 3000;
-                      return `${sample.toLocaleString("sr-RS")} RSD → ${commissionEstimate(sample).toLocaleString("sr-RS")} RSD`;
+                      return `${sample.toLocaleString(APP_LOCALE)} RSD → ${commissionEstimate(sample).toLocaleString(APP_LOCALE)} RSD`;
                     })()}
                     .
                   </p>
@@ -6530,7 +6580,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                             <span>
                               <strong>{ledgerEntryLabel(entry.entryType)}</strong>
                               <small>
-                                {new Date(entry.createdAt).toLocaleString("sr-RS", {
+                                {new Date(entry.createdAt).toLocaleString(APP_LOCALE, {
                                   day: "2-digit",
                                   month: "2-digit",
                                   hour: "2-digit",
@@ -6538,7 +6588,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                                 })}
                               </small>
                             </span>
-                            <em>{entry.amountRsd.toLocaleString("sr-RS")} RSD</em>
+                            <em>{entry.amountRsd.toLocaleString(APP_LOCALE)} RSD</em>
                           </li>
                         ))}
                       </ul>
@@ -6570,7 +6620,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </div>
               <button
                 type="button"
-                className="icon-button hours-modal__close"
+                className="icon-button request-modal__close hours-modal__close"
                 aria-label="Zatvori"
                 disabled={availabilityBusy}
                 onClick={() => setHoursOpen(false)}
@@ -6748,11 +6798,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             if (event.target === event.currentTarget) closeTopupSim();
           }}
         >
-          <section className="request-modal topup-sim anim-pop">
-            <div className="request-modal__head">
-              <span className="form-kicker">Dopuna novčanika</span>
-              <h2 id="topup-sim-title">Dodaj kredite</h2>
-              <p>Izaberi iznos i način plaćanja — kao na drugim aplikacijama.</p>
+          <section className="request-modal topup-sim anim-pop" onClick={(event) => event.stopPropagation()}>
+            <div className="request-modal__head request-modal__head--bar">
+              <div>
+                <span className="form-kicker">Dopuna novčanika</span>
+                <h2 id="topup-sim-title">Dodaj kredite</h2>
+                <p>Izaberi iznos i način plaćanja — kao na drugim aplikacijama.</p>
+              </div>
+              <button
+                type="button"
+                className="icon-button request-modal__close"
+                aria-label="Zatvori"
+                disabled={topupBusy || topupStep === "processing"}
+                onClick={closeTopupSim}
+              >
+                ×
+              </button>
             </div>
 
             {topupStep === "pay" && (
@@ -6769,7 +6830,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         setTopupCustomAmount("");
                       }}
                     >
-                      {preset.toLocaleString("sr-RS")} RSD
+                      {preset.toLocaleString(APP_LOCALE)} RSD
                     </button>
                   ))}
                 </div>
@@ -6828,7 +6889,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               <div className="topup-sim__body">
                 <span className="form-kicker">Podaci kartice</span>
                 <p className="topup-sim__summary">
-                  Iznos: <strong>{resolvedTopupAmount().toLocaleString("sr-RS")} RSD</strong>
+                  Iznos: <strong>{resolvedTopupAmount().toLocaleString(APP_LOCALE)} RSD</strong>
                 </p>
                 <label className="field">
                   <span>Broj kartice</span>
@@ -6865,7 +6926,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <div className="request-modal__actions">
                   <button type="button" className="btn btn--ghost" onClick={() => setTopupStep("pay")}>Nazad</button>
                   <button type="button" className="btn btn--primary" disabled={topupBusy} onClick={() => void confirmTopupSimulation()}>
-                    Plati {resolvedTopupAmount().toLocaleString("sr-RS")} RSD
+                    Plati {resolvedTopupAmount().toLocaleString(APP_LOCALE)} RSD
                   </button>
                 </div>
               </div>
@@ -6889,7 +6950,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   </svg>
                 </div>
                 <p className="topup-sim__summary">
-                  Skeniraj u banking app-u · {resolvedTopupAmount().toLocaleString("sr-RS")} RSD
+                  Skeniraj u banking app-u · {resolvedTopupAmount().toLocaleString(APP_LOCALE)} RSD
                   <br />
                   <small>Referenca: KRC-{helperProfile.id.slice(0, 8).toUpperCase()}</small>
                 </p>
@@ -6908,7 +6969,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 <div className="topup-sim__bank">
                   <div><span>Primalac</span><strong>Krećem d.o.o. (demo)</strong></div>
                   <div><span>Račun</span><strong>265-0000000001234-56</strong></div>
-                  <div><span>Iznos</span><strong>{resolvedTopupAmount().toLocaleString("sr-RS")} RSD</strong></div>
+                  <div><span>Iznos</span><strong>{resolvedTopupAmount().toLocaleString(APP_LOCALE)} RSD</strong></div>
                   <div><span>Poziv na broj</span><strong>97 {helperProfile.id.replace(/\D/g, "").slice(0, 10) || "1234567890"}</strong></div>
                 </div>
                 <p className="wallet-card__note">Klik na potvrdu simulira da je uplata stigla.</p>
@@ -6931,7 +6992,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             {topupStep === "success" && (
               <div className="topup-sim__body topup-sim__body--center">
                 <p className="topup-sim__success">
-                  +{resolvedTopupAmount().toLocaleString("sr-RS")} RSD
+                  +{resolvedTopupAmount().toLocaleString(APP_LOCALE)} RSD
                 </p>
                 <p>Uplata je evidentirana. Krediti su na tvom novčaniku.</p>
                 <div className="request-modal__actions">
@@ -6960,7 +7021,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               <button type="button" onClick={goHome}>Početna</button>
               <button type="button" onClick={() => navigate("/about")}>O nama</button>
               <button type="button" onClick={() => navigate(helperProfile ? "/dashboard" : "/login")}>
-                {helperProfile ? "Dashboard" : "Za majstore"}
+                {helperProfile ? "Radni prostor" : "Za majstore"}
               </button>
               <button type="button" onClick={() => navigate("/cookies")}>Kolačići</button>
             </nav>

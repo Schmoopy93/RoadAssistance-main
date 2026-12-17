@@ -553,7 +553,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
           return res.status(402).json({
             error: e instanceof Error
               ? e.message
-              : `Nemate dovoljno kredita. Potrebno ${required.toLocaleString("sr-RS")} RSD.`,
+              : `Nemate dovoljno kredita. Potrebno ${required.toLocaleString("sr-Latn-RS")} RSD.`,
             code: "INSUFFICIENT_CREDITS",
             required,
             available,
