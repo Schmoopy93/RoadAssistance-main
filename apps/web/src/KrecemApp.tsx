@@ -78,7 +78,11 @@ async function reverseGeocodeLabel(latitude: number, longitude: number): Promise
 
 const SITE_URL = "https://krecem.rs";
 const SITE_NAME = "Krećem";
-const DEFAULT_OG_IMAGE = `${SITE_URL}/logo.webp`;
+const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.jpg`;
+const DEFAULT_OG_IMAGE_ALT = "Krećem — majstori i lokalne usluge u Srbiji";
+const DEFAULT_LOGO_IMAGE = `${SITE_URL}/logo.png`;
+const OG_IMAGE_WIDTH = "1200";
+const OG_IMAGE_HEIGHT = "630";
 const PRIVATE_SEO_ROUTES = new Set(["dashboard", "requests", "calendar", "services", "wallet", "profile"]);
 
 const ROUTE_SEO: Record<string, {
@@ -90,21 +94,21 @@ const ROUTE_SEO: Record<string, {
   home: {
     title: "Krećem — Majstori i lokalne usluge u Srbiji",
     description: "Nađite majstora u okolini: putna pomoć, vodoinstalater, električar, klima, čišćenje, selidbe i druge usluge. Cena unapred, praćenje uživo, ocene klijenata.",
-    keywords: "majstor, lokalne usluge, putna pomoć, vodoinstalater, električar, klima, bravar, čišćenje, selidbe, Srbija, Krećem",
+    keywords: "majstor Beograd, lokalne usluge Srbija, putna pomoć, vodoinstalater, električar, klima servis, bravar, čišćenje, selidbe, auto servis, Krećem",
   },
   about: {
     title: "O nama — Krećem marketplace lokalnih usluga",
     description: "Krećem povezuje klijente sa majstorima za intervencije, kućne radove i usluge oko kuće. Cena unapred, praćenje dolaska i pošten obračun.",
-    keywords: "o nama, marketplace majstora, lokalne usluge Srbija, Krećem",
+    keywords: "o nama Krećem, marketplace majstora, lokalne usluge Srbija, kako radi Krećem",
   },
   cookies: {
     title: "Kolačići i privatnost — Krećem",
     description: "Politika kolačića na Krećem: koje podatke čuvamo, zašto i koliko dugo, uključujući sesiju majstora i saglasnost.",
   },
   login: {
-    title: "Prijava za majstore — Krećem",
+    title: "Prijava za majstore — Krećem | Primajte zahteve u svojoj zoni",
     description: "Registrujte se ili prijavite kao majstor / pružalac usluga i primajte zahteve u svojoj zoni — od putne pomoći do kućnih radova.",
-    keywords: "prijava majstora, registracija majstora, posao za majstore, Krećem",
+    keywords: "prijava majstora, registracija majstora, posao za majstore Srbija, Krećem nalog",
   },
   dashboard: {
     title: "Radni prostor — Krećem",
@@ -149,45 +153,21 @@ function buildRouteJsonLd(route: string, title: string, description: string, url
       "@id": `${SITE_URL}/#organization`,
       name: SITE_NAME,
       url: SITE_URL,
+      alternateName: ["Krecem", "Krećem majstori"],
       logo: {
         "@type": "ImageObject",
-        url: DEFAULT_OG_IMAGE,
+        url: DEFAULT_LOGO_IMAGE,
+        width: 981,
+        height: 948,
       },
-      description: "Platforma koja povezuje klijente sa majstorima i lokalnim uslugama u Srbiji.",
-      areaServed: { "@type": "Country", name: "Serbia" },
-    },
-    {
-      "@type": "WebSite",
-      "@id": `${SITE_URL}/#website`,
-      url: SITE_URL,
-      name: SITE_NAME,
-      description: "Majstori i lokalne usluge u Srbiji — cena unapred, praćenje uživo.",
-      inLanguage: APP_LOCALE,
-      publisher: { "@id": `${SITE_URL}/#organization` },
-    },
-  ];
-
-  if (route === "home") {
-    graph.push({
-      "@type": "WebApplication",
-      "@id": `${SITE_URL}/#app`,
-      name: SITE_NAME,
-      url: SITE_URL,
-      applicationCategory: "LifestyleApplication",
-      operatingSystem: "Web",
-      browserRequirements: "Requires JavaScript",
-      inLanguage: APP_LOCALE,
-      isAccessibleForFree: true,
-      description,
-      offers: {
-        "@type": "Offer",
-        price: "0",
-        priceCurrency: "RSD",
-        availability: "https://schema.org/InStock",
-      },
-      publisher: { "@id": `${SITE_URL}/#organization` },
       image: DEFAULT_OG_IMAGE,
-      about: [
+      description: "Platforma koja povezuje klijente sa majstorima i lokalnim uslugama u Srbiji.",
+      areaServed: {
+        "@type": "Country",
+        name: "Serbia",
+        sameAs: "https://www.wikidata.org/wiki/Q403",
+      },
+      knowsAbout: [
         "Putna pomoć",
         "Auto servis",
         "Vodoinstalater",
@@ -199,7 +179,73 @@ function buildRouteJsonLd(route: string, title: string, description: string, url
         "Selidbe",
         "Bašta i dvorište",
       ],
-    });
+    },
+    {
+      "@type": "WebSite",
+      "@id": `${SITE_URL}/#website`,
+      url: SITE_URL,
+      name: SITE_NAME,
+      alternateName: "Krecem",
+      description: "Majstori i lokalne usluge u Srbiji — cena unapred, praćenje uživo.",
+      inLanguage: APP_LOCALE,
+      publisher: { "@id": `${SITE_URL}/#organization` },
+    },
+  ];
+
+  if (route === "home") {
+    graph.push(
+      {
+        "@type": "WebApplication",
+        "@id": `${SITE_URL}/#app`,
+        name: SITE_NAME,
+        url: SITE_URL,
+        applicationCategory: "LifestyleApplication",
+        applicationSubCategory: "HomeServices",
+        operatingSystem: "Web, Android, iOS",
+        browserRequirements: "Requires JavaScript",
+        inLanguage: APP_LOCALE,
+        isAccessibleForFree: true,
+        countriesSupported: "RS",
+        description,
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "RSD",
+          availability: "https://schema.org/InStock",
+        },
+        publisher: { "@id": `${SITE_URL}/#organization` },
+        image: [DEFAULT_OG_IMAGE, DEFAULT_LOGO_IMAGE],
+        screenshot: DEFAULT_OG_IMAGE,
+        about: [
+          "Putna pomoć",
+          "Auto servis",
+          "Vodoinstalater",
+          "Električar",
+          "Klima i grejanje",
+          "Bravar",
+          "Čišćenje",
+          "Majstorski radovi",
+          "Selidbe",
+          "Bašta i dvorište",
+        ],
+      },
+      {
+        "@type": "WebPage",
+        "@id": `${SITE_URL}/#webpage`,
+        url: SITE_URL,
+        name: title,
+        description,
+        isPartOf: { "@id": `${SITE_URL}/#website` },
+        about: { "@id": `${SITE_URL}/#organization` },
+        primaryImageOfPage: {
+          "@type": "ImageObject",
+          url: DEFAULT_OG_IMAGE,
+          width: Number(OG_IMAGE_WIDTH),
+          height: Number(OG_IMAGE_HEIGHT),
+        },
+        inLanguage: APP_LOCALE,
+      }
+    );
   } else if (!PRIVATE_SEO_ROUTES.has(route)) {
     graph.push({
       "@type": "WebPage",
@@ -1638,16 +1684,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         : "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
     );
     upsertMeta('meta[property="og:type"]', "property", "og:type", seo.ogType ?? "website");
+    upsertMeta('meta[property="og:locale"]', "property", "og:locale", "sr_RS");
     upsertMeta('meta[property="og:title"]', "property", "og:title", seo.title);
     upsertMeta('meta[property="og:description"]', "property", "og:description", seo.description);
     upsertMeta('meta[property="og:url"]', "property", "og:url", url);
     upsertMeta('meta[property="og:site_name"]', "property", "og:site_name", SITE_NAME);
     upsertMeta('meta[property="og:image"]', "property", "og:image", DEFAULT_OG_IMAGE);
-    upsertMeta('meta[property="og:image:alt"]', "property", "og:image:alt", `${SITE_NAME} logo`);
+    upsertMeta('meta[property="og:image:secure_url"]', "property", "og:image:secure_url", DEFAULT_OG_IMAGE);
+    upsertMeta('meta[property="og:image:type"]', "property", "og:image:type", "image/jpeg");
+    upsertMeta('meta[property="og:image:width"]', "property", "og:image:width", OG_IMAGE_WIDTH);
+    upsertMeta('meta[property="og:image:height"]', "property", "og:image:height", OG_IMAGE_HEIGHT);
+    upsertMeta('meta[property="og:image:alt"]', "property", "og:image:alt", DEFAULT_OG_IMAGE_ALT);
     upsertMeta('meta[name="twitter:card"]', "name", "twitter:card", "summary_large_image");
     upsertMeta('meta[name="twitter:title"]', "name", "twitter:title", seo.title);
     upsertMeta('meta[name="twitter:description"]', "name", "twitter:description", seo.description);
     upsertMeta('meta[name="twitter:image"]', "name", "twitter:image", DEFAULT_OG_IMAGE);
+    upsertMeta('meta[name="twitter:image:alt"]', "name", "twitter:image:alt", DEFAULT_OG_IMAGE_ALT);
 
     let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonical) {

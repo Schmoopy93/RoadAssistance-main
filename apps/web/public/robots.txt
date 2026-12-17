@@ -3,9 +3,25 @@ Allow: /
 Allow: /about
 Allow: /login
 Allow: /cookies
+Allow: /og-image.jpg
+Allow: /og-image.png
+Allow: /logo.png
+Allow: /logo.webp
+Allow: /apple-touch-icon.png
+Allow: /favicon.svg
+Allow: /manifest.webmanifest
+Allow: /sitemap.xml
+
 Disallow: /dashboard
 Disallow: /dashboard/
 Disallow: /admin
 Disallow: /admin/
 
+User-agent: GPTBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
 Sitemap: https://krecem.rs/sitemap.xml
+Host: https://krecem.rs

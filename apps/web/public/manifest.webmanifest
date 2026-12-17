@@ -4,6 +4,7 @@
   "description": "Nađite majstora u okolini: putna pomoć, kućni majstori i usluge oko kuće. Cena unapred, praćenje uživo.",
   "start_url": "/",
   "scope": "/",
+  "id": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
   "background_color": "#0a0f1e",
@@ -13,16 +14,37 @@
   "categories": ["lifestyle", "business", "utilities"],
   "icons": [
     {
-      "src": "/logo.webp",
-      "sizes": "512x512",
-      "type": "image/webp",
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
       "purpose": "any"
     },
     {
       "src": "/logo.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/logo.webp",
+      "sizes": "512x512",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/og-image.jpg",
+      "sizes": "1200x630",
+      "type": "image/jpeg",
+      "form_factor": "wide",
+      "label": "Krećem početna"
     }
   ]
 }

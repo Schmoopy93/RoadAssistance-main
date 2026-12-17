@@ -5,10 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Krećem — Majstori i lokalne usluge u Srbiji</title>
     <meta name="description" content="Nađite majstora u okolini: putna pomoć, vodoinstalater, električar, klima, čišćenje, selidbe i još usluga. Cena unapred, praćenje uživo, ocene klijenata." />
-    <meta name="keywords" content="majstor, lokalne usluge, putna pomoć, vodoinstalater, električar, klima servis, bravar, čišćenje, selidbe, auto servis, Srbija, Beograd, Krećem" />
+    <meta name="keywords" content="majstor, lokalne usluge, putna pomoć, vodoinstalater, električar, klima servis, bravar, čišćenje, selidbe, auto servis, Srbija, Beograd, Novi Sad, Krećem" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
-    <meta name="googlebot" content="index, follow" />
+    <meta name="googlebot" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="bingbot" content="index, follow" />
     <meta name="theme-color" content="#0a0f1e" />
+    <meta name="color-scheme" content="dark" />
     <meta name="author" content="Krećem" />
     <meta name="application-name" content="Krećem" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -18,28 +20,45 @@
     <meta name="format-detection" content="telephone=no" />
     <meta name="geo.region" content="RS" />
     <meta name="geo.placename" content="Srbija" />
+    <meta name="rating" content="general" />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+
     <link rel="canonical" href="https://krecem.rs/" />
+    <link rel="alternate" hrefLang="sr-Latn" href="https://krecem.rs/" />
     <link rel="alternate" hrefLang="sr" href="https://krecem.rs/" />
     <link rel="alternate" hrefLang="x-default" href="https://krecem.rs/" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="apple-touch-icon" href="/logo.webp" />
-    <link rel="manifest" href="/manifest.webmanifest" />
 
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/logo.png" type="image/png" sizes="512x512" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+
+    <!-- Open Graph: WhatsApp / Facebook / Viber / Telegram -->
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="sr_RS" />
+    <meta property="og:locale:alternate" content="sr_Latn_RS" />
     <meta property="og:site_name" content="Krećem" />
     <meta property="og:title" content="Krećem — Majstori i lokalne usluge u Srbiji" />
     <meta property="og:description" content="Marketplace lokalnih usluga: od putne pomoći do majstora kod kuće. Cena unapred, praćenje dolaska i ocene." />
     <meta property="og:url" content="https://krecem.rs/" />
-    <meta property="og:image" content="https://krecem.rs/logo.webp" />
-    <meta property="og:image:alt" content="Krećem logo" />
-    <meta property="og:image:type" content="image/webp" />
+    <meta property="og:image" content="https://krecem.rs/og-image.jpg" />
+    <meta property="og:image:secure_url" content="https://krecem.rs/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Krećem — majstori i lokalne usluge u Srbiji" />
+    <meta property="og:image" content="https://krecem.rs/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
 
+    <!-- Twitter / X -->
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Krećem — Majstori i lokalne usluge u Srbiji" />
     <meta name="twitter:description" content="Nađite majstora u okolini: intervencije, kućni majstori i dvorište. Cena unapred, praćenje uživo." />
-    <meta name="twitter:image" content="https://krecem.rs/logo.webp" />
-    <meta name="twitter:image:alt" content="Krećem logo" />
+    <meta name="twitter:image" content="https://krecem.rs/og-image.jpg" />
+    <meta name="twitter:image:alt" content="Krećem — majstori i lokalne usluge u Srbiji" />
 
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -53,22 +72,41 @@
             "@type": "Organization",
             "@id": "https://krecem.rs/#organization",
             "name": "Krećem",
+            "alternateName": ["Krecem", "Krećem majstori"],
             "url": "https://krecem.rs/",
             "logo": {
               "@type": "ImageObject",
-              "url": "https://krecem.rs/logo.webp"
+              "url": "https://krecem.rs/logo.png",
+              "width": 981,
+              "height": 948
             },
+            "image": "https://krecem.rs/og-image.jpg",
             "description": "Platforma koja povezuje klijente sa majstorima i lokalnim uslugama u Srbiji.",
+            "foundingDate": "2025",
             "areaServed": {
               "@type": "Country",
-              "name": "Serbia"
-            }
+              "name": "Serbia",
+              "sameAs": "https://www.wikidata.org/wiki/Q403"
+            },
+            "knowsAbout": [
+              "Putna pomoć",
+              "Auto servis",
+              "Vodoinstalater",
+              "Električar",
+              "Klima i grejanje",
+              "Bravar",
+              "Čišćenje",
+              "Majstorski radovi",
+              "Selidbe",
+              "Bašta i dvorište"
+            ]
           },
           {
             "@type": "WebSite",
             "@id": "https://krecem.rs/#website",
             "url": "https://krecem.rs/",
             "name": "Krećem",
+            "alternateName": "Krecem",
             "description": "Majstori i lokalne usluge u Srbiji — cena unapred, praćenje uživo.",
             "inLanguage": "sr-Latn-RS",
             "publisher": {
@@ -81,10 +119,12 @@
             "name": "Krećem",
             "url": "https://krecem.rs/",
             "applicationCategory": "LifestyleApplication",
-            "operatingSystem": "Web",
+            "applicationSubCategory": "HomeServices",
+            "operatingSystem": "Web, Android, iOS",
             "browserRequirements": "Requires JavaScript",
             "inLanguage": "sr-Latn-RS",
             "isAccessibleForFree": true,
+            "countriesSupported": "RS",
             "description": "Marketplace lokalnih usluga u Srbiji: putna pomoć, auto servis, vodoinstalater, električar, klima, bravar, čišćenje, selidbe i drugi majstorski poslovi. Cena poznata unapred, praćenje dolaska uživo i ocene klijenata.",
             "offers": {
               "@type": "Offer",
@@ -95,7 +135,11 @@
             "publisher": {
               "@id": "https://krecem.rs/#organization"
             },
-            "image": "https://krecem.rs/logo.webp",
+            "image": [
+              "https://krecem.rs/og-image.jpg",
+              "https://krecem.rs/logo.png"
+            ],
+            "screenshot": "https://krecem.rs/og-image.jpg",
             "about": [
               "Putna pomoć",
               "Auto servis",
@@ -107,6 +151,51 @@
               "Majstorski radovi",
               "Selidbe",
               "Bašta i dvorište"
+            ]
+          },
+          {
+            "@type": "WebPage",
+            "@id": "https://krecem.rs/#webpage",
+            "url": "https://krecem.rs/",
+            "name": "Krećem — Majstori i lokalne usluge u Srbiji",
+            "description": "Nađite majstora u okolini: putna pomoć, vodoinstalater, električar, klima, čišćenje, selidbe i još usluga. Cena unapred, praćenje uživo, ocene klijenata.",
+            "isPartOf": { "@id": "https://krecem.rs/#website" },
+            "about": { "@id": "https://krecem.rs/#organization" },
+            "primaryImageOfPage": {
+              "@type": "ImageObject",
+              "url": "https://krecem.rs/og-image.jpg",
+              "width": 1200,
+              "height": 630
+            },
+            "inLanguage": "sr-Latn-RS"
+          },
+          {
+            "@type": "BreadcrumbList",
+            "@id": "https://krecem.rs/#breadcrumb",
+            "itemListElement": [
+              {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "Početna",
+                "item": "https://krecem.rs/"
+              }
+            ]
+          },
+          {
+            "@type": "ItemList",
+            "@id": "https://krecem.rs/#services",
+            "name": "Usluge na Krećem",
+            "itemListElement": [
+              { "@type": "ListItem", "position": 1, "name": "Putna pomoć" },
+              { "@type": "ListItem", "position": 2, "name": "Auto servis" },
+              { "@type": "ListItem", "position": 3, "name": "Vodoinstalater" },
+              { "@type": "ListItem", "position": 4, "name": "Električar" },
+              { "@type": "ListItem", "position": 5, "name": "Klima i grejanje" },
+              { "@type": "ListItem", "position": 6, "name": "Bravar" },
+              { "@type": "ListItem", "position": 7, "name": "Čišćenje" },
+              { "@type": "ListItem", "position": 8, "name": "Majstorski radovi" },
+              { "@type": "ListItem", "position": 9, "name": "Selidbe" },
+              { "@type": "ListItem", "position": 10, "name": "Bašta i dvorište" }
             ]
           }
         ]
