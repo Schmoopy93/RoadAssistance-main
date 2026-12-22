@@ -54,6 +54,13 @@ class InMemoryCatalogRepository {
     this.resetFromSeed();
   }
 
+  replaceAll(verticals: CatalogVertical[], jobTypes: CatalogJobType[]): void {
+    this.verticals.clear();
+    this.jobTypes.clear();
+    for (const item of verticals) this.verticals.set(item.id, item);
+    for (const item of jobTypes) this.jobTypes.set(item.id, item);
+  }
+
   resetFromSeed(): void {
     this.verticals.clear();
     this.jobTypes.clear();
@@ -292,7 +299,90 @@ export async function syncCatalogToPrisma(
     });
   }
 
-  memoryCatalog.resetFromSeed();
+  await loadCatalogFromDatabase();
+}
+
+export function catalogUsesDatabase(): boolean {
+  return process.env.USE_DATABASE === "true" && Boolean(process.env.DATABASE_URL);
+}
+
+export async function loadCatalogFromDatabase(): Promise<void> {
+  if (!catalogUsesDatabase()) return;
+  const { prisma } = await import("../infrastructure/database/client.js");
+  const verticals = await prisma.serviceVertical.findMany();
+  if (verticals.length === 0) return;
+  const jobs = await prisma.serviceJobType.findMany({ include: { vertical: true } });
+  memoryCatalog.replaceAll(
+    verticals.map((item) => ({
+      id: item.id,
+      code: item.code,
+      label: item.label,
+      hint: item.hint ?? undefined,
+      sortOrder: item.sortOrder,
+      status: item.status as CatalogItemStatus,
+    })),
+    jobs.map((item) => ({
+      id: item.id,
+      verticalId: item.verticalId,
+      verticalCode: item.vertical.code,
+      code: item.code,
+      label: item.label,
+      hint: item.hint ?? undefined,
+      legacyValue: item.legacyValue ?? undefined,
+      sortOrder: item.sortOrder,
+      status: item.status as CatalogItemStatus,
+    }))
+  );
+}
+
+export async function persistCatalogVertical(item: CatalogVertical): Promise<void> {
+  if (!catalogUsesDatabase()) return;
+  const { prisma } = await import("../infrastructure/database/client.js");
+  await prisma.serviceVertical.upsert({
+    where: { code: item.code },
+    create: {
+      id: item.id,
+      code: item.code,
+      label: item.label,
+      hint: item.hint,
+      sortOrder: item.sortOrder,
+      status: item.status,
+    },
+    update: {
+      label: item.label,
+      hint: item.hint,
+      sortOrder: item.sortOrder,
+      status: item.status,
+    },
+  });
+}
+
+export async function persistCatalogJobType(item: CatalogJobType): Promise<void> {
+  if (!catalogUsesDatabase()) return;
+  const { prisma } = await import("../infrastructure/database/client.js");
+  const vertical = await prisma.serviceVertical.findUnique({ where: { code: item.verticalCode } });
+  if (!vertical) throw new Error(`Unknown vertical code: ${item.verticalCode}`);
+  await prisma.serviceJobType.upsert({
+    where: { code: item.code },
+    create: {
+      id: item.id,
+      verticalId: vertical.id,
+      code: item.code,
+      label: item.label,
+      hint: item.hint,
+      legacyValue: item.legacyValue,
+      sortOrder: item.sortOrder,
+      status: item.status,
+    },
+    update: {
+      verticalId: vertical.id,
+      label: item.label,
+      hint: item.hint,
+      legacyValue: item.legacyValue,
+      sortOrder: item.sortOrder,
+      status: item.status,
+    },
+  });
 }
 
 /** Briše stari katalog (uz provider linkove) i upisuje seed. */

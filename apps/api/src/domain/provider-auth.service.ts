@@ -82,13 +82,15 @@ export async function authenticateProvider(
 }
 
 export async function resolveProviderSession(
-  cookieHeader?: string
+  cookieHeader?: string,
+  bearerToken?: string
 ): Promise<StoredProvider> {
   const token = cookieHeader
     ?.split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith("provider_session="))
-    ?.slice("provider_session=".length);
+    ?.slice("provider_session=".length)
+    || bearerToken;
   if (!token) throw new ProviderSessionError();
 
   const store = await getStore();

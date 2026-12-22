@@ -33,6 +33,7 @@ interface MapViewProps {
   providerLng?: number;
   providerHeading?: number;
   etaMinutes?: number;
+  routeGeometry?: Array<[number, number]>;
 }
 
 const ANIMATION_STEPS = 20;
@@ -45,6 +46,7 @@ export default function MapView({
   providerLng,
   providerHeading,
   etaMinutes,
+  routeGeometry,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -109,13 +111,13 @@ export default function MapView({
         .bindPopup("Vaša lokacija");
     }
 
-    if (routeLineRef.current && prevProviderPos.current) {
+    if (routeLineRef.current && prevProviderPos.current && !(routeGeometry && routeGeometry.length > 1)) {
       routeLineRef.current.setLatLngs([
         [prevProviderPos.current.lat, prevProviderPos.current.lng],
         latlng,
       ]);
     }
-  }, [userLat, userLng]);
+  }, [userLat, userLng, routeGeometry]);
 
   useEffect(() => {
     if (!mapRef.current || providerLat === undefined || providerLng === undefined) return;
@@ -128,10 +130,14 @@ export default function MapView({
     if (animFrameRef.current) clearInterval(animFrameRef.current);
 
     const applyRoute = (lat: number, lng: number) => {
+      const points: L.LatLngExpression[] =
+        routeGeometry && routeGeometry.length > 1
+          ? routeGeometry
+          : [[lat, lng], userLatLng];
       if (routeLineRef.current) {
-        routeLineRef.current.setLatLngs([[lat, lng], userLatLng]);
+        routeLineRef.current.setLatLngs(points);
       } else {
-        routeLineRef.current = L.polyline([[lat, lng], userLatLng], {
+        routeLineRef.current = L.polyline(points, {
           color: "#4f8ef7",
           weight: 3,
           dashArray: "8 6",
@@ -176,7 +182,7 @@ export default function MapView({
       hasFittedRef.current = true;
     }
     requestAnimationFrame(() => map.invalidateSize());
-  }, [providerLat, providerLng, providerHeading, etaMinutes, userLat, userLng]);
+  }, [providerLat, providerLng, providerHeading, etaMinutes, userLat, userLng, routeGeometry]);
 
   return <div ref={containerRef} className="map-view" />;
 }

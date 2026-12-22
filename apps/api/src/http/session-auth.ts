@@ -71,7 +71,8 @@ export function clearProviderSessionCookie(res: Response): void {
 
 export async function requireProvider(req: Request): Promise<StoredProvider> {
   try {
-    return await resolveProviderSession(req.header("cookie"));
+    const bearer = req.header("x-provider-token") || undefined;
+    return await resolveProviderSession(req.header("cookie"), bearer);
   } catch (error) {
     if (error instanceof ProviderSessionError) throw error;
     throw error;

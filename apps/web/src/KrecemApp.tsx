@@ -3,6 +3,11 @@ import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { io, type Socket } from "socket.io-client";
 import MapView from "./MapView";
+import CatalogProposalForm from "./CatalogProposalForm";
+import ProviderDocuments from "./ProviderDocuments";
+import ManualLocationPicker from "./ManualLocationPicker";
+import LogoutIcon from "./LogoutIcon";
+import OfferPreviewModal from "./OfferPreviewModal";
 import { ListFilterBar, ListPager, LIST_PAGE_SIZE, paginateItems } from "./listPager";
 import { applyTheme, loadTheme, toggleTheme, type AppTheme } from "./theme";
 import { useToast } from "./toast";
@@ -989,6 +994,7 @@ interface TrackingView {
   distanceKm?: number;
   status: string;
   updatedAt?: string;
+  routeGeometry?: Array<[number, number]>;
 }
 
 interface OpenRequest {
@@ -1660,7 +1666,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const [subscriptionPlan, setSubscriptionPlan] = useState<"FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER">("FREE_CREDITS");
   const [proposeAmount, setProposeAmount] = useState<number | "">("");
   const [proposeReason, setProposeReason] = useState("");
-  const [locationSource, setLocationSource] = useState<"gps" | "fallback">("fallback");
+  const [locationSource, setLocationSource] = useState<"gps" | "fallback" | "manual">("fallback");
+  const manualLocationRef = useRef(false);
   const [bookedServiceName, setBookedServiceName] = useState("");
   const [wallet, setWallet] = useState<WalletView | null>(null);
   const [walletLedger, setWalletLedger] = useState<WalletLedgerEntry[]>([]);
@@ -2053,6 +2060,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
 
   useEffect(() => {
     requestIdRef.current = requestId;
+    if (requestId) {
+      socketRef.current?.emit("tracking.subscribe", { requestId });
+    }
   }, [requestId]);
 
   useEffect(() => {
@@ -2078,6 +2088,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (manualLocationRef.current) return;
         const next = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
         setLocation(next);
         setLocationSource("gps");
@@ -2104,6 +2115,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       return;
     }
     setLocationBusy(true);
+    manualLocationRef.current = false;
     try {
       const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
         navigator.geolocation.getCurrentPosition(resolve, reject, {
@@ -2128,10 +2140,21 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   }
 
   useEffect(() => {
+    socketRef.current?.emit("session.identify");
+  }, [helperProfile?.id, customerUser?.id]);
+
+  useEffect(() => {
     const socket = API_URL
       ? io(API_URL, { transports: ["websocket", "polling"], withCredentials: true })
       : io({ transports: ["websocket", "polling"], withCredentials: true });
     socketRef.current = socket;
+
+    socket.on("connect", () => {
+      socket.emit("session.identify");
+      if (requestIdRef.current) {
+        socket.emit("tracking.subscribe", { requestId: requestIdRef.current });
+      }
+    });
 
     socket.on("request.accepted", (payload: {
       requestId: string;
@@ -2167,6 +2190,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       distanceKm?: number;
       status: string;
       updatedAt?: string;
+      routeGeometry?: Array<[number, number]>;
     }) => {
       if (payload.requestId !== requestIdRef.current) return;
       setTracking({
@@ -2176,6 +2200,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         etaMinutes: payload.etaMinutes,
         distanceKm: payload.distanceKm,
         status: payload.status,
+        routeGeometry: payload.routeGeometry,
         updatedAt: payload.updatedAt ?? new Date().toISOString(),
       });
     });
@@ -2381,7 +2406,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     const poll = setInterval(async () => {
       try {
         void pollRequest(requestId);
-        const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/location`);
+        const res = await fetch(`${API_URL}/api/v1/requests/${requestId}/location`, {
+          credentials: "include",
+        });
         if (!res.ok) return;
         const data = await res.json() as {
           latitude: number;
@@ -2391,6 +2418,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           distanceKm?: number;
           status: string;
           updatedAt?: string | null;
+          routeGeometry?: Array<[number, number]>;
         };
         if (data.status === "COMPLETED") {
           setScreen("complete");
@@ -2419,6 +2447,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             distanceKm: data.distanceKm,
             status: data.status,
             updatedAt: updatedAt ?? undefined,
+            routeGeometry: data.routeGeometry,
           };
         });
       } catch {
@@ -3045,6 +3074,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       setPaymentMethod("CASH");
       setPaymentStatus("none");
       setRequestId(data.id);
+      socketRef.current?.emit("tracking.subscribe", { requestId: data.id });
       setBookedServiceName(serviceLabel);
       setCompletedAmount(amount);
       requestFlowModeRef.current = flowMode;
@@ -4333,7 +4363,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const hasActiveCustomerRequest = Boolean(requestId && route === "home" && screen !== "home");
   const homeNavLabel = hasActiveCustomerRequest ? "Moj zahtev" : "Početna";
   const masterNavActive = route === "login" || (loggedInAsMaster && route !== "about" && route !== "cookies");
-  const masterNavLabel = helperProfile ? "Radni prostor" : "Za majstore";
+  const masterNavLabel = helperProfile ? "Radni prostor" : "Prijava";
   const showCustomerSession = Boolean(customerUser && !loggedInAsMaster);
 
   return (
@@ -4341,7 +4371,11 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       <header className="topbar">
         <div className="topbar__inner">
           <button className="brand" onClick={() => { closeMobileNav(); goHome(); }} aria-label="Krećem početna">
-            <img className="brand-logo" src="/logo-main.webp" alt="Krećem" width={58} height={58} />
+            <img className="brand-logo" src="/logo-main.webp" alt="" width={58} height={58} />
+            <span className="brand__copy">
+              <span className="brand__text">Krećem</span>
+              <span className="brand__tagline">Lokalne usluge</span>
+            </span>
           </button>
 
           <nav className="top-nav" aria-label="Glavna navigacija">
@@ -4353,26 +4387,32 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 {homeNavLabel}
               </button>
             )}
-            <button
-              className={route === "about" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
-              onClick={() => navigate("/about")}
-            >
-              O nama
-            </button>
-            <button
-              className={masterNavActive ? "top-nav__link top-nav__link--active" : "top-nav__link"}
-              onClick={() => navigate(helperProfile ? "/dashboard" : "/login")}
-            >
-              {masterNavLabel}
-            </button>
+            {!loggedInAsMaster && (
+              <button
+                className={route === "about" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+                onClick={() => navigate("/about")}
+              >
+                O nama
+              </button>
+            )}
           </nav>
 
-          <div className="topbar-trust" aria-hidden="true">
-            <span className="trust-dot" />
-            Dostupno 24/7
-          </div>
-
           <div className="topbar__end">
+            <button
+              type="button"
+              className={masterNavActive ? "topbar-master topbar-master--icon topbar-master--active" : "topbar-master topbar-master--icon"}
+              aria-label={helperProfile ? "Radni prostor" : "Prijava za majstore"}
+              title={masterNavLabel}
+              onClick={() => {
+                closeMobileNav();
+                navigate(helperProfile ? "/dashboard" : "/login");
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="8" r="3.4" stroke="currentColor" strokeWidth="1.8" />
+                <path d="M5.2 19.4c1.2-3.3 3.6-4.9 6.8-4.9s5.6 1.6 6.8 4.9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+              </svg>
+            </button>
             {showCustomerSession && customerUser && (
               <div className="topbar-session">
                 <div className="topbar-session__chip" title={`Prijavljeni: ${customerUser.phone}`}>
@@ -4386,8 +4426,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   type="button"
                   className="topbar-logout topbar-logout--customer"
                   onClick={() => void logoutCustomer()}
+                  aria-label="Odjava"
+                  title="Odjava"
                 >
-                  Odjava
+                  <LogoutIcon />
                 </button>
               </div>
             )}
@@ -4399,8 +4441,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   closeMobileNav();
                   logoutHelper();
                 }}
+                aria-label="Odjava"
+                title="Odjava"
               >
-                Odjava
+                <LogoutIcon />
               </button>
             )}
             <button
@@ -4454,14 +4498,17 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 {homeNavLabel}
               </button>
             )}
+            {!loggedInAsMaster && (
+              <button
+                className={route === "about" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+                onClick={() => { closeMobileNav(); navigate("/about"); }}
+              >
+                O nama
+              </button>
+            )}
             <button
-              className={route === "about" ? "top-nav__link top-nav__link--active" : "top-nav__link"}
-              onClick={() => { closeMobileNav(); navigate("/about"); }}
-            >
-              O nama
-            </button>
-            <button
-              className={masterNavActive ? "top-nav__link top-nav__link--active" : "top-nav__link"}
+              className={masterNavActive ? "top-nav__link top-nav__link--active top-nav-drawer__master" : "top-nav__link top-nav-drawer__master"}
+              aria-label={helperProfile ? "Radni prostor" : "Prijava za majstore"}
               onClick={() => { closeMobileNav(); navigate(helperProfile ? "/dashboard" : "/login"); }}
             >
               {masterNavLabel}
@@ -4482,8 +4529,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     closeMobileNav();
                     void logoutCustomer();
                   }}
+                  aria-label="Odjava"
+                  title="Odjava"
                 >
-                  Odjava
+                  <LogoutIcon />
                 </button>
               </div>
             )}
@@ -4496,109 +4545,28 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       )}
 
       {route === "home" && mode === "driver" && screen === "home" && (
-        <section className="home-hero home-hero--driver home-hero--catalog anim-enter">
+        <section className="home-hero home-hero--driver home-hero--catalog home-page anim-enter">
           <div className="home-hero__glow" aria-hidden="true" />
           <div className="hero-orb hero-orb--one" />
           <div className="hero-orb hero-orb--two" />
-          <div className="hero-grid hero-grid--catalog">
-            <div className="hero-copy anim-enter anim-enter--delay-1">
-              <p className="hero-kicker">Lokalne usluge u Srbiji</p>
-              <h1>Mirna glava, <em>Usluga stiže</em></h1>
-              <p className="hero-lead">
-                Izaberite uslugu, vidite majstore u okolini i pošaljite zahtev. Cena je poznata unapred.
-              </p>
-              <div className="hero-offer">
-                <p className="hero-offer__label">Šta nudimo</p>
-              <ul className="hero-highlights" aria-label="Šta nudimo">
-                <li>
-                  <span className="hero-highlights__icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none">
-                      <path d="M4 7h16v3.2H4V7Zm0 6.8h10V17H4v-3.2Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-                      <path d="M17.2 13.2 20 16l-2.8 2.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <span className="hero-highlights__copy">
-                    <strong>Cena unapred</strong>
-                    <span>Znate tačan iznos pre nego što majstor krene ka vama.</span>
-                  </span>
-                </li>
-                <li>
-                  <span className="hero-highlights__icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none">
-                      <circle cx="12" cy="10" r="3.2" stroke="currentColor" strokeWidth="1.8" />
-                      <path d="M5.5 19c1.1-3.1 3.5-4.7 6.5-4.7s5.4 1.6 6.5 4.7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.8" />
-                    </svg>
-                  </span>
-                  <span className="hero-highlights__copy">
-                    <strong>Majstori u okolini</strong>
-                    <span>Samo kvalifikovani majstori blizu vas, sa ocenama klijenata.</span>
-                  </span>
-                </li>
-                <li>
-                  <span className="hero-highlights__icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none">
-                      <path d="M12 21s6.5-4.4 6.5-10A6.5 6.5 0 0 0 12 4.5 6.5 6.5 0 0 0 5.5 11c0 5.6 6.5 10 6.5 10Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-                      <circle cx="12" cy="11" r="2.2" stroke="currentColor" strokeWidth="1.8" />
-                    </svg>
-                  </span>
-                  <span className="hero-highlights__copy">
-                    <strong>Praćenje uživo</strong>
-                    <span>Pratite dolazak i status zahteva u realnom vremenu.</span>
-                  </span>
-                </li>
-                <li>
-                  <span className="hero-highlights__icon" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none">
-                      <path d="M12 3.5 4.8 6.8v4.7c0 4.6 3.1 8.1 7.2 9 4.1-.9 7.2-4.4 7.2-9V6.8L12 3.5Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-                      <path d="m9.2 12 1.9 1.9 3.7-3.8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  </span>
-                  <span className="hero-highlights__copy">
-                    <strong>Bez obaveze dok ne prihvati</strong>
-                    <span>Majstor mora da potvrdi zahtev pre nego što krene.</span>
-                  </span>
-                </li>
-              </ul>
-              <p className="hero-trust-line">
-                <span className="hero-trust-line__dot" aria-hidden="true" />
-                Dostupno 24/7 · Putna pomoć, kuća, dvorište i još usluga
-              </p>
-              </div>
-            </div>
-
-            <div className="quick-request quick-request--home anim-enter anim-enter--delay-2" id="request-panel">
-              <div className="quick-request__head">
-                <div>
-                  <span className="form-kicker">Vaša lokacija</span>
-                  <strong>{locationLabel}</strong>
-                </div>
-                <span className={locationSource === "gps" ? "location-badge" : "location-badge location-badge--muted"}>
-                  {locationSource === "gps" ? "GPS" : "Podrazumevano"}
-                </span>
+          <div className="home-layout">
+            <header className="home-intro anim-enter anim-enter--delay-1">
+              <div className="home-intro__copy">
+                <p className="hero-kicker">Lokalne usluge u Srbiji</p>
+                <h1>Mirna glava, <em>Usluga stiže</em></h1>
+                <p className="hero-lead">
+                  Izaberite uslugu, vidite majstore u okolini i pošaljite zahtev. Cena je poznata unapred.
+                </p>
               </div>
 
-              {locationSource !== "gps" && (
-                <div className="location-cta">
-                  <div>
-                    <strong>Uključite tačnu lokaciju</strong>
-                    <p>Bez GPS-a udaljenosti i ETA mogu biti netačni.</p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn--primary btn--sm"
-                    onClick={() => void requestPreciseLocation()}
-                    disabled={locationBusy}
-                  >
-                    {locationBusy ? "Tražim…" : "Uključi GPS"}
-                  </button>
+              <div className="home-intro__side">
+                <div className="home-availability">
+                  <span className="trust-dot" aria-hidden="true" />
+                  Dostupno 24/7
                 </div>
-              )}
-
-              {!homeVertical && (
-                <div className="home-catalog-body">
-                  <p className="quick-request__title">Šta vam treba?</p>
-                  <div className="home-search-row">
+              <div className="home-intro__tools">
+                {!homeVertical && (
+                  <div className="home-search-row home-intro__search">
                     <div className="home-search home-search--inline">
                       <label className="sr-only" htmlFor="home-service-search">Pretraga delatnosti</label>
                       <input
@@ -4635,6 +4603,53 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       Traži
                     </button>
                   </div>
+                )}
+
+                <div className="home-location">
+                  <div className="quick-request__head home-location__head">
+                    <div>
+                      <span className="form-kicker">Vaša lokacija</span>
+                      <strong>{locationLabel}</strong>
+                    </div>
+                    <span className={locationSource === "fallback" ? "location-badge location-badge--muted" : "location-badge"}>
+                      {locationSource === "gps" ? "GPS" : locationSource === "manual" ? "Ručno uneto" : "Podrazumevano"}
+                    </span>
+                  </div>
+                  <ManualLocationPicker
+                    latitude={location.latitude}
+                    longitude={location.longitude}
+                    onSelect={(place) => {
+                      manualLocationRef.current = true;
+                      setLocation({ latitude: place.latitude, longitude: place.longitude });
+                      setLocationSource("manual");
+                      setLocationLabel(place.label);
+                    }}
+                  />
+                  {locationSource === "fallback" && (
+                    <div className="location-cta home-location__cta">
+                      <div>
+                        <strong>Uključite tačnu lokaciju</strong>
+                        <p>Bez GPS-a udaljenosti i ETA mogu biti netačni.</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn--primary btn--sm"
+                        onClick={() => void requestPreciseLocation()}
+                        disabled={locationBusy}
+                      >
+                        {locationBusy ? "Tražim…" : "Uključi GPS"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+              </div>
+            </header>
+
+            <div className="quick-request quick-request--home anim-enter anim-enter--delay-2" id="request-panel">
+              {!homeVertical && (
+                <div className="home-catalog-body">
+                  <p className="quick-request__title">Šta vam treba?</p>
 
                   {showVerticalSearchResults ? (
                     filteredVerticals.length === 0 ? (
@@ -4891,6 +4906,44 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               )}
               <p className="secure-note">Majstor mora da prihvati zahtev pre nego što krene ka vama.</p>
             </div>
+
+            <section className="home-how anim-enter anim-enter--delay-2" aria-labelledby="home-how-title">
+              <div className="home-how__head">
+                <span className="form-kicker">Od zahteva do dolaska</span>
+                <h2 id="home-how-title">Kako funkcioniše</h2>
+                <p>Četiri koraka od izbora usluge do praćenja majstora na putu.</p>
+              </div>
+              <ol className="home-how__steps">
+                <li>
+                  <span className="home-how__n">1</span>
+                  <div>
+                    <strong>Izaberite uslugu</strong>
+                    <span>Delatnost i konkretan posao</span>
+                  </div>
+                </li>
+                <li>
+                  <span className="home-how__n">2</span>
+                  <div>
+                    <strong>Izaberite majstora</strong>
+                    <span>Cena i ocena unapred</span>
+                  </div>
+                </li>
+                <li>
+                  <span className="home-how__n">3</span>
+                  <div>
+                    <strong>Pošaljite zahtev</strong>
+                    <span>Čekate potvrdu majstora</span>
+                  </div>
+                </li>
+                <li>
+                  <span className="home-how__n">4</span>
+                  <div>
+                    <strong>Pratite dolazak</strong>
+                    <span>Mapa, ETA i status</span>
+                  </div>
+                </li>
+              </ol>
+            </section>
           </div>
         </section>
       )}
@@ -5291,18 +5344,36 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       )}
 
       {mode === "helper" && helperScreen === "auth" && (
-        <section className="home-hero home-hero--helper anim-enter">
+        <section className="home-hero home-hero--helper auth-split anim-enter">
           <div className="home-hero__glow" aria-hidden="true" />
           <div className="hero-orb hero-orb--one" />
           <div className="hero-orb hero-orb--two" />
-          <div className="hero-grid hero-grid--helper">
-            <div className="hero-copy anim-enter anim-enter--delay-1">
+          <div className="auth-split__grid">
+            <div className="auth-split__brand hero-copy anim-enter anim-enter--delay-1">
               <img className="hero-brand-logo" src="/logo-main.webp" alt="Krećem" width={132} height={132} />
               <p className="hero-kicker">Za majstore i pružaoce usluga</p>
               <h1>Vaš zanat.<br /><em>Vaša zona.</em></h1>
               <p className="hero-lead">
                 Otvorite nalog, objavite usluge i prihvatajte zahteve u svom radijusu — kada vama odgovara.
               </p>
+              <ul className="auth-split__benefits" aria-label="Prednosti za majstore">
+                <li>
+                  <strong>Zahtevi u svojoj zoni</strong>
+                  <span>Primajte poslove u radijusu koji sami odredite.</span>
+                </li>
+                <li>
+                  <strong>Sopstveni cenovnik</strong>
+                  <span>Dodajte usluge i objavite cene koje klijenti vide unapred.</span>
+                </li>
+                <li>
+                  <strong>Kontrola dostupnosti</strong>
+                  <span>Uključite primanje zahteva kada ste spremni za posao.</span>
+                </li>
+                <li>
+                  <strong>Novčanik</strong>
+                  <span>Pratite kredite i proviziju za prihvaćene poslove.</span>
+                </li>
+              </ul>
               <ol className="hero-steps" aria-label="Kako početi">
                 <li><strong>1</strong><span>Profil</span></li>
                 <li><strong>2</strong><span>Usluge</span></li>
@@ -5310,6 +5381,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </ol>
             </div>
 
+            <div className="auth-split__form">
             <div className="auth-panel anim-enter anim-enter--delay-2">
               <div className="auth-panel__head">
                 <span className="form-kicker">Nalog majstora</span>
@@ -5453,6 +5525,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   </button>
                 </div>
               )}
+            </div>
             </div>
           </div>
         </section>
@@ -6073,6 +6146,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   providerLng={tracking.longitude}
                   providerHeading={tracking.heading}
                   etaMinutes={liveEta}
+                  routeGeometry={tracking.routeGeometry}
                 />
               ) : (
                 <div className="map-placeholder">
@@ -6301,7 +6375,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   </button>
                 ))}
               </nav>
-              <button className="dashboard-logout" onClick={logoutHelper}>Odjavi se</button>
+              <button className="dashboard-logout" onClick={logoutHelper} aria-label="Odjava" title="Odjava"><LogoutIcon /></button>
             </aside>
 
             <div className="dashboard-main">
@@ -6508,20 +6582,13 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         );
                         const relative = formatRelativeShort(item.createdAt, inboxClock);
                         const isFresh = freshRequestIds.includes(item.id);
-                        const isOpen = expandedInboxId === item.id || item.proposedQuoteStatus === "PENDING";
                         const photos = item.intakePhotos?.length
                           ? item.intakePhotos
                           : [];
                         const blurb = intakeOfferBlurb(item.intakeAnswers);
                         return (
                           <article
-                            className={
-                              isFresh
-                                ? "offer-card offer-card--new"
-                                : isOpen
-                                  ? "offer-card offer-card--open"
-                                  : "offer-card"
-                            }
+                            className={isFresh ? "offer-card offer-card--new" : "offer-card"}
                             key={item.id}
                           >
                             <div className="offer-card__media" aria-hidden={photos.length === 0}>
@@ -6568,82 +6635,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                                   Klijent nije ostavio dodatni opis.
                                 </p>
                               )}
-                              {photos.length > 1 && isOpen && (
-                                <div className="offer-card__thumbs">
-                                  {photos.map((photo, index) => (
-                                    <img key={index} src={photo} alt={`Fotografija ${index + 1}`} />
-                                  ))}
-                                </div>
+                              {item.proposedQuoteStatus === "PENDING" && (
+                                <p className="note note--warn">
+                                  Korekcija poslata
+                                  {item.proposedQuoteAmount != null
+                                    ? ` (${item.proposedQuoteAmount.toLocaleString(APP_LOCALE)} RSD)`
+                                    : ""}
+                                  . Čeka se odgovor klijenta.
+                                </p>
                               )}
-                              {!isOpen ? (
-                                <button
-                                  type="button"
-                                  className="btn btn--secondary btn--block"
-                                  onClick={() => openInboxRequest(item.id)}
-                                >
-                                  Pregledaj oglas
-                                </button>
-                              ) : (
-                                <div className="offer-card__actions">
-                                  {item.proposedQuoteStatus === "PENDING" ? (
-                                    <p className="note note--warn">
-                                      Korekcija poslata
-                                      {item.proposedQuoteAmount != null
-                                        ? ` (${item.proposedQuoteAmount.toLocaleString(APP_LOCALE)} RSD)`
-                                        : ""}
-                                      . Čeka se odgovor klijenta.
-                                    </p>
-                                  ) : (
-                                    <>
-                                      <div className="request-card__decision">
-                                        <button
-                                          className="btn btn--primary"
-                                          disabled={helperBusyId === item.id}
-                                          onClick={() => void acceptAsHelper(item.id)}
-                                        >
-                                          {item.scheduledAt ? "Potvrdi termin" : "Prihvati posao"}
-                                        </button>
-                                        <button
-                                          className="btn btn--ghost btn--sm"
-                                          disabled={helperBusyId === item.id}
-                                          onClick={() => void declineAsHelper(item.id)}
-                                        >
-                                          Odbij
-                                        </button>
-                                      </div>
-                                      <div className="quote-propose">
-                                        <label>
-                                          <span>Nova cena</span>
-                                          <input
-                                            type="number"
-                                            min={item.quoteAmount + 1}
-                                            placeholder={`${item.quoteAmount + 500}`}
-                                            value={proposeAmount}
-                                            onChange={(e) => setProposeAmount(e.target.value === "" ? "" : Number(e.target.value))}
-                                          />
-                                        </label>
-                                        <label>
-                                          <span>Razlog</span>
-                                          <input
-                                            type="text"
-                                            placeholder="npr. dodatni deo / km"
-                                            value={proposeReason}
-                                            onChange={(e) => setProposeReason(e.target.value)}
-                                          />
-                                        </label>
-                                        <button
-                                          type="button"
-                                          className="btn btn--secondary quote-propose__submit"
-                                          disabled={helperBusyId === item.id}
-                                          onClick={() => void proposeQuoteRevision(item.id, item.quoteAmount)}
-                                        >
-                                          Predloži korekciju
-                                        </button>
-                                      </div>
-                                    </>
-                                  )}
-                                </div>
-                              )}
+                              <button
+                                type="button"
+                                className="btn btn--secondary btn--block"
+                                onClick={() => openInboxRequest(item.id)}
+                              >
+                                Pregledaj oglas
+                              </button>
                             </div>
                           </article>
                         );
@@ -7051,6 +7058,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                           </button>
                         </>
                       )}
+                      <CatalogProposalForm
+                        verticals={catalogVerticals}
+                        onChanged={() => void refreshProviderServices()}
+                      />
                     </div>
                   </section>
 
@@ -7361,6 +7372,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       </div>
                     </section>
 
+                    <ProviderDocuments />
+
                     <section className="dashboard-card">
                       <div className="dashboard-card__head">
                         <div>
@@ -7504,6 +7517,36 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           </section>
         )}
       </main>
+
+      {(() => {
+        const preview = expandedInboxId
+          ? openRequests.find((item) => item.id === expandedInboxId)
+          : undefined;
+        if (!preview) return null;
+        const distanceKm = haversineKm(
+          location.latitude,
+          location.longitude,
+          preview.latitude,
+          preview.longitude
+        );
+        return (
+          <OfferPreviewModal
+            item={preview}
+            title={categoryLabel(catalogJobs, preview.category)}
+            distanceLabel={formatDistanceKm(distanceKm)}
+            relativeLabel={formatRelativeShort(preview.createdAt, inboxClock) ?? ""}
+            busy={helperBusyId === preview.id}
+            proposeAmount={proposeAmount}
+            proposeReason={proposeReason}
+            onProposeAmountChange={setProposeAmount}
+            onProposeReasonChange={setProposeReason}
+            onAccept={() => void acceptAsHelper(preview.id)}
+            onDecline={() => void declineAsHelper(preview.id)}
+            onPropose={() => void proposeQuoteRevision(preview.id, preview.quoteAmount)}
+            onClose={() => setExpandedInboxId(null)}
+          />
+        );
+      })()}
 
       {customerOtpOpen && createPortal(
         <div
@@ -8018,21 +8061,42 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         <footer className="site-footer">
           <div className="site-footer__inner">
             <div className="site-footer__brand">
-              <img className="site-footer__logo" src="/logo-main.webp" alt="" width={40} height={40} />
+              <img className="site-footer__logo" src="/logo-main.webp" alt="" width={48} height={48} />
               <div>
                 <strong>Krećem</strong>
                 <span>Lokalne usluge u Srbiji</span>
+                <p>Izaberite uslugu, vidite majstore u okolini i pratite dolazak. Cena je poznata unapred.</p>
               </div>
             </div>
-            <nav className="site-footer__nav" aria-label="Podnožje">
+            <nav className="site-footer__col" aria-label="Navigacija u podnožju">
+              <span className="site-footer__heading">Navigacija</span>
               <button type="button" onClick={goHome}>Početna</button>
-              <button type="button" onClick={() => navigate("/about")}>O nama</button>
-              <button type="button" onClick={() => navigate(helperProfile ? "/dashboard" : "/login")}>
-                {helperProfile ? "Radni prostor" : "Za majstore"}
-              </button>
-              <button type="button" onClick={() => navigate("/cookies")}>Kolačići</button>
+              {!loggedInAsMaster && (
+                <button type="button" onClick={() => navigate("/about")}>O nama</button>
+              )}
             </nav>
-            <p className="site-footer__copy">© {new Date().getFullYear()} Krećem</p>
+            <nav className="site-footer__col" aria-label="Majstori">
+              <span className="site-footer__heading">Majstori</span>
+              <button
+                type="button"
+                aria-label={helperProfile ? "Radni prostor" : "Prijava za majstore"}
+                onClick={() => navigate(helperProfile ? "/dashboard" : "/login")}
+              >
+                {helperProfile ? "Radni prostor" : "Prijava"}
+              </button>
+            </nav>
+            <div className="site-footer__col">
+              <span className="site-footer__heading">Informacije</span>
+              <button type="button" onClick={() => navigate("/cookies")}>Kolačići</button>
+              <span className="site-footer__availability">
+                <span className="trust-dot" aria-hidden="true" />
+                Dostupno 24/7
+              </span>
+            </div>
+          </div>
+          <div className="site-footer__bottom">
+            <p className="site-footer__copy">© {new Date().getFullYear()} Krećem. Sva prava zadržana.</p>
+            <p className="site-footer__note">Putna pomoć, kuća, dvorište i još usluga</p>
           </div>
         </footer>
       )}

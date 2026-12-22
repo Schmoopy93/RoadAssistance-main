@@ -2,8 +2,9 @@ import type { Server } from "socket.io";
 import { getStore, type StoredProvider, type StoredRequest } from "../infrastructure/store.js";
 import { canAcceptCategory, transitionWorkStatus } from "./provider-fleet.service.js";
 import { generateCompletionPin, rememberCompletionPin } from "./completion-pin.service.js";
-import { transition, isTerminal, type AssistanceRequestStatus } from "./request-state-machine.js";
+import { transition } from "./request-state-machine.js";
 import * as wallet from "./wallet.service.js";
+import { emitRequestEvent } from "../http/request-events.js";
 
 const DEFAULT_DELAY_MS = 2_500;
 
@@ -68,10 +69,13 @@ export function scheduleAutoDispatch(
         `[auto-dispatch] Failed for ${requestId}:`,
         (error as Error).message
       );
-      io.emit("request.matching_failed", {
-        requestId,
-        reason: (error as Error).message,
-      });
+      const failed = await (await getStore()).findRequestById(requestId);
+      if (failed) {
+        await emitRequestEvent(io, failed, "request.matching_failed", {
+          requestId,
+          reason: (error as Error).message,
+        });
+      }
     }
   }, delayMs);
 }
@@ -90,7 +94,7 @@ export async function dispatchNearestProvider(
   );
   const provider = pickNearestEligibleProvider(record, eligible);
   if (!provider) {
-    io.emit("request.matching_failed", {
+    await emitRequestEvent(io, record, "request.matching_failed", {
       requestId,
       reason: "NO_ELIGIBLE_PROVIDERS",
     });
@@ -117,7 +121,7 @@ export async function dispatchNearestProvider(
     workStatus: transitionWorkStatus(provider.workStatus, "EN_ROUTE", "job"),
   });
 
-  io.emit("request.accepted", {
+  io.to(`request:${requestId}`).emit("request.accepted", {
     requestId,
     providerId: provider.id,
     providerName: provider.name,
@@ -126,14 +130,6 @@ export async function dispatchNearestProvider(
     completionPin: pin.pin,
     status: assigned.status,
   });
-
-  setTimeout(async () => {
-    const current = await store.findRequestById(requestId);
-    if (!current || isTerminal(current.status as AssistanceRequestStatus)) return;
-    if (current.status !== "ASSIGNED") return;
-    await store.updateRequest(requestId, { status: "EN_ROUTE" });
-    io.to(`request:${requestId}`).emit("request.en_route", { requestId });
-  }, 1_000);
 
   io.to(`request:${requestId}`).emit("tracking.location", {
     requestId,

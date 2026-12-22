@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { resolveInterventionCode, UnknownInterventionCodeError } from "@krecem/shared";
 import { getStore } from "../../infrastructure/store.js";
 import { normalizePhone, InvalidPhoneError } from "../../domain/auth.service.js";
-import { findCatalogJobType } from "../../domain/catalog.service.js";
+import { findCatalogJobType, listCatalogJobTypes } from "../../domain/catalog.service.js";
 import {
   InvalidProviderStatusTransitionError,
   ProviderCategoryNotAllowedError,
@@ -162,6 +162,7 @@ export function registerProviderRoutes(router: Router): void {
       return res.json({
         expiresAt: session.expiresAt.toISOString(),
         provider: await toFleetJson(session.provider),
+        ...(req.header("x-client") === "mobile" ? { sessionToken: session.token } : {}),
       });
     } catch (error) {
       if (error instanceof InvalidProviderCredentialsError) {
@@ -172,7 +173,9 @@ export function registerProviderRoutes(router: Router): void {
   });
 
   router.delete("/api/v1/providers/session", async (req: Request, res: Response) => {
-    await revokeProviderSession(req.header("cookie"));
+    await revokeProviderSession(
+      req.header("cookie") || (req.header("x-provider-token") ? `provider_session=${req.header("x-provider-token")}` : undefined)
+    );
     clearProviderSessionCookie(res);
     return res.status(204).send();
   });
@@ -571,6 +574,21 @@ export function registerProviderRoutes(router: Router): void {
     try {
       const provider = await requireProvider(req);
       const store = await getStore();
+      if (parsed.data.active === true) {
+        const existing = (await store.listProviderServices(provider.id)).find(
+          (item) => item.id === String(req.params.serviceId)
+        );
+        if (existing?.jobTypeId) {
+          const job = listCatalogJobTypes(undefined, true).find((item) => item.id === existing.jobTypeId);
+          if (job && job.status !== "ACTIVE") {
+            return res.status(409).json({
+              error: job.status === "PENDING"
+                ? "Usluga čeka odobrenje predložene stavke kataloga."
+                : "Usluga je vezana za stavku kataloga koja nije aktivna.",
+            });
+          }
+        }
+      }
       const service = await store.updateProviderService(
         provider.id,
         String(req.params.serviceId),

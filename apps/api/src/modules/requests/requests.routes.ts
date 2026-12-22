@@ -26,6 +26,7 @@ import {
   assertValidCompletionPin,
   clearCompletionPin,
   generateCompletionPin,
+  peekCompletionPin,
   rememberCompletionPin,
 } from "../../domain/completion-pin.service.js";
 import {
@@ -33,7 +34,7 @@ import {
   InvalidTransitionError,
   type AssistanceRequestStatus,
 } from "../../domain/request-state-machine.js";
-import { etaFromDistanceKm, haversineKm, roundKm } from "../../domain/geo.js";
+import { estimateRoute } from "../../domain/routing.service.js";
 import { getProviderLocationMeta } from "../../domain/provider-location-meta.js";
 import * as wallet from "../../domain/wallet.service.js";
 import {
@@ -50,6 +51,12 @@ import {
   requireCustomer,
   requireProvider,
 } from "../../http/session-auth.js";
+import {
+  accessInputFromRequest,
+  authorizeRequestAccess,
+  listVisibleMatchingRequests,
+} from "../../http/request-access.js";
+import { emitRequestEvent } from "../../http/request-events.js";
 import {
   SCHEDULED_OFFER_TIMEOUT_MS,
   isWithinAvailability,
@@ -143,10 +150,10 @@ function scheduleMatchingTimeout(requestId: string, io: Server, delayMs = MATCHI
     try {
       const tx = transition("MATCHING", "CANCELLED_BY_SYSTEM");
       await store.updateRequest(requestId, { status: tx.newStatus });
-      io.emit("request.cancelled", {
+      await emitRequestEvent(io, record, "request.cancelled", {
         requestId,
         reason: "MATCHING_TIMEOUT",
-      });
+      }, { includeEligibleProviders: true });
     } catch {
       // Request already left MATCHING.
     }
@@ -283,12 +290,12 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     const matchingExpiresAt = new Date(Date.now() + offerTimeoutMs);
     const quoteAmount = directService?.priceRsd ?? breakdown!.totalRsd;
     const etaMinutes = directProvider
-      ? etaFromDistanceKm(haversineKm(
+      ? (await estimateRoute(
           directProvider.latitude,
           directProvider.longitude,
           location.latitude,
           location.longitude
-        ))
+        )).etaMinutes
       : breakdown!.etaMinutes;
     const record = await store.createRequest({
       customerId: resolvedCustomerId,
@@ -309,7 +316,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
     if (directProvider && directService) {
       const offer = await store.createProviderOffer(record.id, directProvider.id, matchingExpiresAt);
-      io.emit("request.offer", {
+      await emitRequestEvent(io, record, "request.offer", {
         offerId: offer.id,
         requestId: record.id,
         providerId: directProvider.id,
@@ -318,7 +325,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         location: { latitude: record.latitude, longitude: record.longitude },
         scheduledAt: record.scheduledAt?.toISOString() ?? null,
         expiresAt: matchingExpiresAt.toISOString(),
-      });
+      }, { providerIds: [directProvider.id] });
       scheduleMatchingTimeout(record.id, io, offerTimeoutMs);
       return res.status(201).json({
         id: record.id,
@@ -336,13 +343,13 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
     const eligible = await store.findVerifiedAvailableProviders();
     const eligibleForCategory = eligible.filter((p) => canAcceptCategory(p, category));
-    io.emit("request.created", {
+    await emitRequestEvent(io, record, "request.created", {
       requestId: record.id,
       category: record.category,
       location: { latitude: record.latitude, longitude: record.longitude },
       quote: { amount: quoteAmount, currency: "RSD", etaMinutes },
       eligibleProviderCount: eligibleForCategory.length,
-    });
+    }, { includeEligibleProviders: true });
 
     scheduleMatchingTimeout(record.id, io);
     scheduleAutoDispatch(record.id, breakdown!.totalRsd, io);
@@ -363,9 +370,14 @@ export function registerRequestRoutes(router: Router, io: Server): void {
   });
 
   // GET /api/v1/requests/open/matching — helper inbox (before :id)
-  router.get("/api/v1/requests/open/matching", async (_req: Request, res: Response) => {
-    const store = await getStore();
-    const fresh = (await store.listMatchingRequests()).map((record) => ({
+  router.get("/api/v1/requests/open/matching", async (req: Request, res: Response) => {
+    const visible = await listVisibleMatchingRequests(req);
+    if (!visible.ok) {
+      return res.status(visible.status).json({
+        error: visible.status === 401 ? "Prijava je obavezna." : "Forbidden",
+      });
+    }
+    const fresh = visible.requests.map((record) => ({
       id: record.id,
       category: record.category,
       quoteAmount: record.quoteAmount,
@@ -397,6 +409,15 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     const store = await getStore();
     const record = await store.findRequestById(String(req.params.id));
     if (!record) return res.status(404).json({ error: "Request not found" });
+
+    const access = await authorizeRequestAccess(accessInputFromRequest(req), record, {
+      allowMatchingProvider: true,
+    });
+    if (!access.allowed) {
+      return res.status(access.status).json({
+        error: access.status === 401 ? "Prijava je obavezna." : "Forbidden",
+      });
+    }
 
     const provider = record.providerId
       ? await store.findProviderById(record.providerId)
@@ -441,6 +462,11 @@ export function registerRequestRoutes(router: Router, io: Server): void {
             longitude: provider.longitude,
           }
         : null,
+      completionPin:
+        (access.role === "customer" || access.role === "demo")
+        && ["ASSIGNED", "EN_ROUTE", "ON_SITE"].includes(record.status)
+          ? peekCompletionPin(record.id) ?? null
+          : undefined,
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
     });
@@ -469,8 +495,9 @@ export function registerRequestRoutes(router: Router, io: Server): void {
           providerName: sessionProvider.name,
           viewedAt: marked.viewedAt,
         };
-        io.to(`request:${record.id}`).emit("request.viewed", payload);
-        io.emit("request.viewed", payload);
+        await emitRequestEvent(io, record, "request.viewed", payload, {
+          providerIds: [sessionProvider.id],
+        });
       }
       return res.json({
         requestId: record.id,
@@ -661,7 +688,6 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         trackingEnabled: !isScheduled,
       };
       io.to(`request:${record.id}`).emit("request.accepted", acceptedPayload);
-      io.emit("request.accepted", acceptedPayload);
 
       return res.json({
         id: record.id,
@@ -711,10 +737,10 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       const tx = transition(record.status as AssistanceRequestStatus, "CANCELLED_BY_PROVIDER");
       await store.updateProviderOffer(offer.id, "DECLINED");
       await store.updateRequest(record.id, { status: tx.newStatus });
-      io.emit("request.cancelled", {
+      await emitRequestEvent(io, record, "request.cancelled", {
         requestId: record.id,
         reason: "PROVIDER_DECLINED",
-      });
+      }, { providerIds: [sessionProvider.id] });
       return res.json({ id: record.id, status: tx.newStatus });
     } catch (e) {
       const mapped = mapSessionError(e, res);
@@ -882,7 +908,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
 
       clearCompletionPin(record.id);
-      io.emit("request.completed", {
+      await emitRequestEvent(io, record, "request.completed", {
         requestId: record.id,
         capturedAmount: record.quoteAmount,
         ratingSaved,
@@ -969,7 +995,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         });
       }
 
-      io.emit("request.rated", {
+      await emitRequestEvent(io, record, "request.rated", {
         requestId: record.id,
         ratingAverage: persisted.ratingAverage,
         ratingCount: persisted.ratingCount,
@@ -1029,7 +1055,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       await store.updateRequest(record.id, { status: tx.newStatus });
       clearCompletionPin(record.id);
 
-      io.emit("request.completed", { requestId: record.id, capturedAmount: record.quoteAmount });
+      await emitRequestEvent(io, record, "request.completed", { requestId: record.id, capturedAmount: record.quoteAmount });
       return res.json({
         id: record.id,
         status: tx.newStatus,
@@ -1055,6 +1081,12 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     const store = await getStore();
     const record = await store.findRequestById(String(req.params.id));
     if (!record || !record.providerId) return res.status(404).json({ error: "Tracking not available" });
+    const access = await authorizeRequestAccess(accessInputFromRequest(req), record);
+    if (!access.allowed) {
+      return res.status(access.status).json({
+        error: access.status === 401 ? "Prijava je obavezna." : "Forbidden",
+      });
+    }
     if (record.scheduledAt) {
       return res.status(409).json({
         error: "Zakazani termini nemaju live praćenje.",
@@ -1063,20 +1095,22 @@ export function registerRequestRoutes(router: Router, io: Server): void {
     }
     const provider = await store.findProviderById(record.providerId);
     if (!provider) return res.status(404).json({ error: "Provider not found" });
-    const distanceKm = haversineKm(
+    const route = await estimateRoute(
       provider.latitude,
       provider.longitude,
       Number(record.latitude),
-      Number(record.longitude)
+      Number(record.longitude),
+      record.status
     );
-    const etaMinutes = etaFromDistanceKm(distanceKm, record.status);
     const meta = getProviderLocationMeta(provider.id);
     return res.json({
       latitude: provider.latitude,
       longitude: provider.longitude,
       heading: meta?.heading,
-      distanceKm: roundKm(distanceKm),
-      etaMinutes,
+      distanceKm: route.distanceKm,
+      etaMinutes: route.etaMinutes,
+      routeGeometry: route.geometry,
+      routeSource: route.source,
       status: record.status,
       updatedAt: meta?.updatedAt?.toISOString() ?? null,
     });
@@ -1132,8 +1166,9 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         providerName: sessionProvider.name,
         matching: true,
       };
-      io.to(`request:${record.id}`).emit("request.quote_revision", payload);
-      io.emit("request.quote_revision", payload);
+      await emitRequestEvent(io, record, "request.quote_revision", payload, {
+        providerIds: [sessionProvider.id],
+      });
       return res.json({
         id: updated.id,
         proposedQuoteAmount: updated.proposedQuoteAmount,
@@ -1193,11 +1228,14 @@ export function registerRequestRoutes(router: Router, io: Server): void {
 
       if (parsed.data.decision === "decline") {
         const updated = await store.clearMatchingQuoteProposal(record.id);
-        io.emit("request.quote_revision", {
+        await emitRequestEvent(io, record, "request.quote_revision", {
           requestId: record.id,
           status: "DECLINED",
           proposedAmount: record.proposedQuoteAmount,
           matching: true,
+        }, {
+          includeEligibleProviders: true,
+          providerIds: record.providerId ? [record.providerId] : [],
         });
         return res.json({
           id: updated.id,
@@ -1277,8 +1315,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         quoteAmount: nextAmount,
       };
       io.to(`request:${record.id}`).emit("request.accepted", acceptedPayload);
-      io.emit("request.accepted", acceptedPayload);
-      io.emit("request.quote_revision", {
+      await emitRequestEvent(io, record, "request.quote_revision", {
         requestId: record.id,
         status: "ACCEPTED",
         quoteAmount: nextAmount,
@@ -1388,7 +1425,9 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       await store.updateRequest(record.id, { status: tx.newStatus });
       clearCompletionPin(record.id);
 
-      io.emit("request.cancelled", { requestId: record.id });
+      await emitRequestEvent(io, record, "request.cancelled", { requestId: record.id }, {
+        includeEligibleProviders: true,
+      });
       return res.json({
         id: record.id,
         status: tx.newStatus,
@@ -1444,7 +1483,7 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       }
 
       const updated = await store.updateRequest(record.id, { scheduledAt });
-      io.emit("request.rescheduled", {
+      await emitRequestEvent(io, updated, "request.rescheduled", {
         requestId: updated.id,
         scheduledAt: updated.scheduledAt?.toISOString() ?? null,
       });

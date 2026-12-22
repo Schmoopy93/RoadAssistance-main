@@ -9,6 +9,8 @@ import { Server } from "socket.io";
 import { config } from "./config/env.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { registerCatalogRoutes } from "./modules/catalog/catalog.routes.js";
+import { registerCatalogProposalRoutes } from "./modules/catalog/catalog-proposals.routes.js";
+import { registerProviderDocumentRoutes } from "./modules/providers/provider-documents.routes.js";
 import { registerPaymentRoutes } from "./modules/payments/payments.routes.js";
 import { registerProviderRoutes } from "./modules/providers/providers.routes.js";
 import { registerQuoteRoutes } from "./modules/quotes/quotes.routes.js";
@@ -83,6 +85,8 @@ app.get("/api/health/ready", async (_req, res) => {
 
 registerAuthRoutes(router);
 registerCatalogRoutes(router);
+registerCatalogProposalRoutes(router);
+registerProviderDocumentRoutes(router);
 registerQuoteRoutes(router);
 registerRequestRoutes(router, io);
 registerPaymentRoutes(router);

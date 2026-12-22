@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ListFilterBar, ListPager, paginateItems } from "./listPager";
+import { AdminCatalogProposals, AdminDocuments } from "./AdminReviewPanels";
+import LogoutIcon from "./LogoutIcon";
 import { applyTheme, loadTheme, toggleTheme, type AppTheme } from "./theme";
 import { useToast } from "./toast";
 
@@ -13,7 +15,7 @@ const APP_LOCALE = "sr-Latn-RS";
 
 type VerificationFilter = "PENDING" | "VERIFIED" | "REJECTED" | "ALL";
 type LiveFilter = "all" | "online" | "offline" | "busy";
-type AdminTab = "accounts" | "live" | "catalog";
+type AdminTab = "accounts" | "live" | "catalog" | "documents";
 
 interface CatalogVerticalView {
   id: string;
@@ -644,8 +646,8 @@ export default function AdminApp() {
             >
               {(loading || catalogBusy) ? "…" : "↻"}
             </button>
-            <button type="button" className="topbar-logout" onClick={lock}>
-              Odjava
+            <button type="button" className="topbar-logout" onClick={lock} aria-label="Odjava" title="Odjava">
+              <LogoutIcon />
             </button>
           </div>
         </div>
@@ -679,6 +681,15 @@ export default function AdminApp() {
             onClick={() => setAdminTab("catalog")}
           >
             Katalog
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={adminTab === "documents"}
+            className={adminTab === "documents" ? "admin-tab admin-tab--active" : "admin-tab"}
+            onClick={() => setAdminTab("documents")}
+          >
+            Dokumenti
           </button>
         </div>
 
@@ -1103,6 +1114,8 @@ export default function AdminApp() {
               </section>
             </div>
 
+            <AdminCatalogProposals adminKey={adminKey} />
+
             <section className="admin-card">
               <div className="admin-card__head">
                 <div>
@@ -1170,6 +1183,8 @@ export default function AdminApp() {
             </section>
           </>
         )}
+
+        {adminTab === "documents" && <AdminDocuments adminKey={adminKey} />}
       </main>
     </div>
   );

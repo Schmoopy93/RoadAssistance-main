@@ -109,6 +109,7 @@ export function registerAuthRoutes(router: Router): void {
         user: result.user,
         vehicle: result.vehicle,
         expiresAt: result.expiresAt.toISOString(),
+        ...(req.header("x-client") === "mobile" ? { sessionToken: result.sessionToken } : {}),
       });
     } catch (error) {
       const mapped = mapAuthError(error, res);
