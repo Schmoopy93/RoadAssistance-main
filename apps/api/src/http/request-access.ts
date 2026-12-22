@@ -6,6 +6,7 @@ import type { StoredProvider, StoredRequest } from "../infrastructure/store.js";
 import { getStore } from "../infrastructure/store.js";
 import { isAdminRequest } from "./admin-auth.js";
 import { allowDemoCustomer, requireCustomer, requireProvider } from "./session-auth.js";
+import { getMonthlyRequestAllowance } from "../domain/subscription-plan.service.js";
 
 const DEMO_CUSTOMER_ID =
   process.env.DEMO_CUSTOMER_ID ||
@@ -84,6 +85,10 @@ export async function authorizeRequestAccess(
     }
     const store = await getStore();
     const offer = await store.findPendingOffer(record.id, provider.id);
+    if (record.status === "MATCHING" && (offer || (options.allowMatchingProvider && providerCanSeeMatching(provider, record)))) {
+      const allowance = await getMonthlyRequestAllowance(provider.id);
+      if (allowance.reached) return { allowed: false, status: 403 };
+    }
     if (offer) return { allowed: true, role: "provider" };
     if (options.allowMatchingProvider && providerCanSeeMatching(provider, record)) {
       return { allowed: true, role: "provider" };
@@ -131,6 +136,11 @@ export async function listVisibleMatchingRequests(req: Request): Promise<
   }
   if (provider.verificationStatus !== "VERIFIED") {
     return { ok: false, status: 403 };
+  }
+
+  const allowance = await getMonthlyRequestAllowance(provider.id);
+  if (allowance.reached) {
+    return { ok: true, requests: [] };
   }
 
   const store = await getStore();

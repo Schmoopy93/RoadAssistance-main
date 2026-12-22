@@ -1,10 +1,15 @@
 import type { Server } from "socket.io";
 import { getStore, type StoredProvider, type StoredRequest } from "../infrastructure/store.js";
 import { canAcceptCategory, transitionWorkStatus } from "./provider-fleet.service.js";
-import { generateCompletionPin, rememberCompletionPin } from "./completion-pin.service.js";
+import { clearCompletionPin, generateCompletionPin, rememberCompletionPin } from "./completion-pin.service.js";
 import { transition } from "./request-state-machine.js";
 import * as wallet from "./wallet.service.js";
 import { emitRequestEvent } from "../http/request-events.js";
+import {
+  getMonthlyRequestAllowance,
+  recordRequestAcceptance,
+  withProviderAcceptanceLock,
+} from "./subscription-plan.service.js";
 
 const DEFAULT_DELAY_MS = 2_500;
 
@@ -89,31 +94,66 @@ export async function dispatchNearestProvider(
   const record = await store.findRequestById(requestId);
   if (!record || record.status !== "MATCHING") return null;
 
-  const eligible = (await store.findVerifiedAvailableProviders()).filter((candidate) =>
+  const candidates = (await store.findVerifiedAvailableProviders()).filter((candidate) =>
     canAcceptCategory(candidate, record.category)
   );
-  const provider = pickNearestEligibleProvider(record, eligible);
-  if (!provider) {
+  const allowances = await Promise.all(candidates.map((candidate) => getMonthlyRequestAllowance(candidate.id)));
+  const eligible = candidates.filter((_, index) => !allowances[index].reached);
+  let provider: StoredProvider | null = null;
+  let assigned: StoredRequest | null = null;
+  const acceptedPin: { value: ReturnType<typeof generateCompletionPin> | null } = { value: null };
+  const remaining = [...eligible];
+  while (remaining.length > 0 && !assigned) {
+    const candidate = pickNearestEligibleProvider(record, remaining);
+    if (!candidate) break;
+    remaining.splice(remaining.indexOf(candidate), 1);
+    let limitReached = false;
+    let alreadyAssigned = false;
+    const result = await withProviderAcceptanceLock(candidate.id, async () => {
+      const allowance = await getMonthlyRequestAllowance(candidate.id);
+      if (allowance.reached) {
+        limitReached = true;
+        return null;
+      }
+      try {
+        await ensureCredits(candidate, requestId, quoteAmount);
+      } catch {
+        return null;
+      }
+
+      acceptedPin.value = generateCompletionPin(requestId);
+      rememberCompletionPin(requestId, acceptedPin.value.pin);
+      const tx = transition("MATCHING", "PROVIDER_ACCEPTED");
+      const assignment = await store.tryAssignProvider(requestId, candidate.id, {
+        status: tx.newStatus,
+        completionPinHash: acceptedPin.value.pinHash,
+        completionPinExpiresAt: acceptedPin.value.expiresAt,
+      });
+
+      if (!assignment) {
+        clearCompletionPin(requestId);
+        await wallet.refund(candidate.id, requestId, quoteAmount).catch(() => undefined);
+        alreadyAssigned = true;
+        return null;
+      }
+      await recordRequestAcceptance(candidate.id, requestId);
+      return assignment;
+    });
+    if (result) {
+      provider = candidate;
+      assigned = result;
+    } else if (alreadyAssigned) {
+      return null;
+    } else if (!limitReached) {
+      continue;
+    }
+  }
+
+  if (!assigned || !provider) {
     await emitRequestEvent(io, record, "request.matching_failed", {
       requestId,
       reason: "NO_ELIGIBLE_PROVIDERS",
     });
-    return null;
-  }
-
-  await ensureCredits(provider, requestId, quoteAmount);
-
-  const pin = generateCompletionPin(requestId);
-  rememberCompletionPin(requestId, pin.pin);
-  const tx = transition("MATCHING", "PROVIDER_ACCEPTED");
-  const assigned = await store.tryAssignProvider(requestId, provider.id, {
-    status: tx.newStatus,
-    completionPinHash: pin.pinHash,
-    completionPinExpiresAt: pin.expiresAt,
-  });
-
-  if (!assigned) {
-    await wallet.refund(provider.id, requestId, quoteAmount).catch(() => undefined);
     return null;
   }
 
@@ -127,7 +167,7 @@ export async function dispatchNearestProvider(
     providerName: provider.name,
     providerRating: provider.ratingAverage,
     etaMinutes: record.etaMinutes,
-    completionPin: pin.pin,
+    completionPin: acceptedPin.value?.pin ?? null,
     status: assigned.status,
   });
 

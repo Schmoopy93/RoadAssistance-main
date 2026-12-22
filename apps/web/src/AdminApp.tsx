@@ -770,25 +770,25 @@ export default function AdminApp() {
                       const wallet = wallets[provider.id];
                       return (
                         <tr key={provider.id}>
-                          <td>
+                          <td data-label="Majstor">
                             <strong>{provider.name}</strong>
                             <small>
                               {provider.phone || "Bez telefona"}
                               {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
                             </small>
                           </td>
-                          <td>
+                          <td data-label="Status">
                             <span className={`admin-badge admin-badge--${provider.verificationStatus.toLowerCase()}`}>
                               {statusLabel(provider.verificationStatus)}
                             </span>
                           </td>
-                          <td>{provider.type}</td>
-                          <td>
+                          <td data-label="Tip">{provider.type}</td>
+                          <td data-label="Ocena">
                             {provider.ratingCount
                               ? `★ ${provider.ratingAverage.toFixed(1)} (${provider.ratingCount})`
                               : "—"}
                           </td>
-                          <td>
+                          <td data-label="Datum">
                             {provider.createdAt
                               ? new Date(provider.createdAt).toLocaleString(APP_LOCALE, {
                                   day: "2-digit",
@@ -799,7 +799,7 @@ export default function AdminApp() {
                                 })
                               : "—"}
                           </td>
-                          <td>
+                          <td data-label="Akcije">
                             <div className="admin-table__actions">
                               {provider.verificationStatus !== "VERIFIED" && (
                                 <button
@@ -935,11 +935,11 @@ export default function AdminApp() {
                   <tbody>
                     {livePaged.items.map(({ provider, presence }) => (
                       <tr key={provider.id}>
-                        <td>
+                        <td data-label="Majstor">
                           <strong>{provider.name}</strong>
                           <small>{provider.phone || "Bez telefona"}</small>
                         </td>
-                        <td>
+                        <td data-label="Status">
                           <span
                             className={`admin-status-pill admin-status-pill--${presence.tone}`}
                             title={
@@ -952,12 +952,12 @@ export default function AdminApp() {
                             {presence.label}
                           </span>
                         </td>
-                        <td>
+                        <td data-label="Verifikacija">
                           <span className={`admin-badge admin-badge--${provider.verificationStatus.toLowerCase()}`}>
                             {statusLabel(provider.verificationStatus)}
                           </span>
                         </td>
-                        <td>
+                        <td data-label="Ocena">
                           {provider.ratingCount
                             ? `★ ${provider.ratingAverage.toFixed(1)} (${provider.ratingCount})`
                             : "—"}

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { resolveInterventionCode, UnknownInterventionCodeError } from "@krecem/shared";
 import { getStore } from "../../infrastructure/store.js";
 import { normalizePhone, InvalidPhoneError } from "../../domain/auth.service.js";
-import { findCatalogJobType, listCatalogJobTypes } from "../../domain/catalog.service.js";
+import { catalogUsesDatabase, findCatalogJobType, listCatalogJobTypes } from "../../domain/catalog.service.js";
 import {
   InvalidProviderStatusTransitionError,
   ProviderCategoryNotAllowedError,
@@ -38,6 +38,7 @@ import {
   providerWorkStatusSchema,
 } from "../schemas.js";
 import { servicePricingPayload, subscriptionRankBoost } from "../../domain/service-pricing.js";
+import { getMonthlyRequestAllowance } from "../../domain/subscription-plan.service.js";
 import {
   buildAvailableSlots,
   normalizeAvailabilityWindows,
@@ -56,6 +57,28 @@ import {
 } from "../../http/session-auth.js";
 import { config } from "../../config/env.js";
 import { setProviderLocationMeta } from "../../domain/provider-location-meta.js";
+
+async function recordSubscriptionPayment(
+  providerId: string,
+  userId: string,
+  metadata: { plan: string; paymentMethod: string; amountRsd: number; activeTo: string | null }
+) {
+  if (!catalogUsesDatabase()) return;
+  try {
+    const { prisma } = await import("../../infrastructure/database/client.js");
+    await prisma.auditEvent.create({
+      data: {
+        actorId: /^[0-9a-f-]{36}$/i.test(userId) ? userId : null,
+        action: "provider.subscription.payment",
+        subjectType: "provider_subscription",
+        subjectId: providerId,
+        metadata: { ...metadata, simulated: true },
+      },
+    });
+  } catch (error) {
+    console.warn("[providers] Subscription payment audit skipped:", (error as Error).message);
+  }
+}
 
 async function toFleetJson(provider: Awaited<ReturnType<Awaited<ReturnType<typeof getStore>>["findProviderById"]>>) {
   if (!provider) return null;
@@ -464,12 +487,14 @@ export function registerProviderRoutes(router: Router): void {
       const provider = await requireProvider(req);
       const store = await getStore();
       const subscription = await store.getProviderSubscription(provider.id);
+      const expired = Boolean(subscription?.activeTo && subscription.activeTo.getTime() <= Date.now());
+      const plan = !subscription || expired ? "FREE_CREDITS" : subscription.plan;
       return res.json({
-        plan: subscription?.plan ?? "FREE_CREDITS",
-        activeFrom: subscription?.activeFrom?.toISOString() ?? null,
-        activeTo: subscription?.activeTo?.toISOString() ?? null,
+        activeFrom: plan === "FREE_CREDITS" ? null : subscription?.activeFrom?.toISOString() ?? null,
+        activeTo: plan === "FREE_CREDITS" ? null : subscription?.activeTo?.toISOString() ?? null,
         zoneCode: subscription?.zoneCode ?? null,
-        rankBoost: subscriptionRankBoost(subscription?.plan, subscription?.activeTo),
+        rankBoost: subscriptionRankBoost(plan, subscription?.activeTo),
+        ...(await getMonthlyRequestAllowance(provider.id)),
       });
     } catch (error) {
       if (error instanceof ProviderSessionError) {
@@ -486,13 +511,20 @@ export function registerProviderRoutes(router: Router): void {
     }
     try {
       const provider = await requireProvider(req);
-      if (!isAdminRequest(req) && parsed.data.plan !== "FREE_CREDITS") {
+      const adminSubscriptionChange = Boolean(process.env.CATALOG_ADMIN_KEY?.trim()) && isAdminRequest(req);
+      if (!adminSubscriptionChange && parsed.data.plan !== "FREE_CREDITS" && !parsed.data.paymentMethod) {
+        return res.status(400).json({
+          error: "Za aktivaciju plaćenog plana izaberite način plaćanja: kartica, IPS ili virman.",
+          code: "PAYMENT_METHOD_REQUIRED",
+        });
+      }
+      if (!adminSubscriptionChange && parsed.data.plan !== "FREE_CREDITS") {
         // Self-serve demo: allow plan switch without PSP; PRO gets welcome credits top-up once.
         if (parsed.data.plan === "PRO_MONTHLY" || parsed.data.plan === "ZONE_PARTNER") {
           try {
             await wallet.topup(
               provider.id,
-              parsed.data.plan === "ZONE_PARTNER" ? 8000 : 5000,
+              parsed.data.plan === "ZONE_PARTNER" ? 5000 : 3000,
               `sub-bonus:${provider.id}:${parsed.data.plan}`,
               `Bonus krediti za plan ${parsed.data.plan}`
             );
@@ -502,7 +534,7 @@ export function registerProviderRoutes(router: Router): void {
         }
       }
       const store = await getStore();
-      const activeTo = parsed.data.activeTo
+      const activeTo = parsed.data.activeTo && adminSubscriptionChange
         ? new Date(parsed.data.activeTo)
         : parsed.data.plan === "FREE_CREDITS"
           ? null
@@ -513,12 +545,21 @@ export function registerProviderRoutes(router: Router): void {
         activeTo,
         zoneCode: parsed.data.zoneCode ?? null,
       });
+      if (subscription.plan !== "FREE_CREDITS" && parsed.data.paymentMethod) {
+        await recordSubscriptionPayment(provider.id, provider.userId, {
+          plan: subscription.plan,
+          paymentMethod: parsed.data.paymentMethod,
+          amountRsd: subscription.plan === "ZONE_PARTNER" ? 3990 : 1990,
+          activeTo: subscription.activeTo?.toISOString() ?? null,
+        });
+      }
       return res.json({
         plan: subscription.plan,
         activeFrom: subscription.activeFrom.toISOString(),
         activeTo: subscription.activeTo?.toISOString() ?? null,
         zoneCode: subscription.zoneCode ?? null,
         rankBoost: subscriptionRankBoost(subscription.plan, subscription.activeTo),
+        paymentMethod: parsed.data.paymentMethod ?? null,
       });
     } catch (error) {
       if (error instanceof ProviderSessionError) {
@@ -709,7 +750,8 @@ export function registerProviderRoutes(router: Router): void {
     try {
       const provider = await requireProvider(req);
       const store = await getStore();
-      const offers = await store.listPendingOffersForProvider(provider.id);
+      const allowance = await getMonthlyRequestAllowance(provider.id);
+      const offers = allowance.reached ? [] : await store.listPendingOffersForProvider(provider.id);
       return res.json({
         offers: offers.map((offer) => ({
           id: offer.id,

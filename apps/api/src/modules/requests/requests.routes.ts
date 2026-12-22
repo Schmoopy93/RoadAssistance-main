@@ -38,6 +38,12 @@ import { estimateRoute } from "../../domain/routing.service.js";
 import { getProviderLocationMeta } from "../../domain/provider-location-meta.js";
 import * as wallet from "../../domain/wallet.service.js";
 import {
+  MonthlyRequestLimitError,
+  assertMonthlyRequestAllowance,
+  recordRequestAcceptance,
+  withProviderAcceptanceLock,
+} from "../../domain/subscription-plan.service.js";
+import {
   acceptSchema,
   completionSchema,
   quoteRevisionDecisionSchema,
@@ -630,40 +636,56 @@ export function registerRequestRoutes(router: Router, io: Server): void {
         throw error;
       }
 
-      try {
-        await wallet.reserve(provider.id, record.id, record.quoteAmount);
-      } catch (e) {
-        if (wallet.isInsufficientCreditsError(e)) {
-          const required = "required" in e ? Number(e.required) : wallet.commissionFor(record.quoteAmount);
-          const available = "available" in e ? Number(e.available) : 0;
+      const accepted: {
+        pin: ReturnType<typeof generateCompletionPin> | null;
+        assigned: Awaited<ReturnType<typeof store.tryAssignProvider>>;
+      } = { pin: null, assigned: null };
+      const acceptanceFailure = await withProviderAcceptanceLock(provider.id, async () => {
+        try {
+          await assertMonthlyRequestAllowance(provider.id);
+          await wallet.reserve(provider.id, record.id, record.quoteAmount);
+        } catch (e) {
+          if (e instanceof MonthlyRequestLimitError) {
+            return res.status(409).json({ error: e.message, code: "MONTHLY_REQUEST_LIMIT" });
+          }
+          if (wallet.isInsufficientCreditsError(e)) {
+            const required = "required" in e ? Number(e.required) : wallet.commissionFor(record.quoteAmount);
+            const available = "available" in e ? Number(e.available) : 0;
+            return res.status(402).json({
+              error: e instanceof Error
+                ? e.message
+                : `Nemate dovoljno kredita. Potrebno ${required.toLocaleString("sr-Latn-RS")} RSD.`,
+              code: "INSUFFICIENT_CREDITS",
+              required,
+              available,
+            });
+          }
+          console.error("[requests] Wallet reserve failed:", (e as Error).message);
           return res.status(402).json({
-            error: e instanceof Error
-              ? e.message
-              : `Nemate dovoljno kredita. Potrebno ${required.toLocaleString("sr-Latn-RS")} RSD.`,
-            code: "INSUFFICIENT_CREDITS",
-            required,
-            available,
+            error: "Novčanik nije spreman za rezervaciju. Proverite kredite ili pokušajte ponovo.",
+            code: "WALLET_RESERVE_FAILED",
           });
         }
-        console.error("[requests] Wallet reserve failed:", (e as Error).message);
-        return res.status(402).json({
-          error: "Novčanik nije spreman za rezervaciju. Proverite kredite ili pokušajte ponovo.",
-          code: "WALLET_RESERVE_FAILED",
-        });
-      }
 
-      const pin = isScheduled ? null : generateCompletionPin(record.id);
-      if (pin) rememberCompletionPin(record.id, pin.pin);
-      const assigned = await store.tryAssignProvider(record.id, provider.id, {
-        status: tx.newStatus,
-        completionPinHash: pin?.pinHash,
-        completionPinExpiresAt: pin?.expiresAt,
+        accepted.pin = isScheduled ? null : generateCompletionPin(record.id);
+        if (accepted.pin) rememberCompletionPin(record.id, accepted.pin.pin);
+        accepted.assigned = await store.tryAssignProvider(record.id, provider.id, {
+          status: tx.newStatus,
+          completionPinHash: accepted.pin?.pinHash,
+          completionPinExpiresAt: accepted.pin?.expiresAt,
+        });
+        if (!accepted.assigned) {
+          if (accepted.pin) clearCompletionPin(record.id);
+          await wallet.refund(provider.id, record.id, record.quoteAmount).catch(() => undefined);
+          return res.status(409).json({ error: "Request already assigned" });
+        }
+        await recordRequestAcceptance(provider.id, record.id);
+        return null;
       });
-      if (!assigned) {
-        if (pin) clearCompletionPin(record.id);
-        await wallet.refund(provider.id, record.id, record.quoteAmount).catch(() => undefined);
-        return res.status(409).json({ error: "Request already assigned" });
-      }
+      if (acceptanceFailure) return acceptanceFailure;
+      const pin = accepted.pin;
+      const assigned = accepted.assigned;
+      if (!assigned) return res.status(409).json({ error: "Request already assigned" });
 
       if (pendingOffer) {
         await store.updateProviderOffer(pendingOffer.id, "ACCEPTED");
@@ -1252,39 +1274,55 @@ export function registerRequestRoutes(router: Router, io: Server): void {
       const provider = await store.findProviderById(record.providerId);
       if (!provider) return res.status(404).json({ error: "Provider not found" });
 
-      try {
-        await wallet.reserve(provider.id, record.id, nextAmount);
-      } catch (e) {
-        if (wallet.isInsufficientCreditsError(e)) {
-          return res.status(402).json({
-            error: "Majstor nema dovoljno kredita za rezervaciju. Sačekajte dopunu novčanika.",
-            code: "INSUFFICIENT_CREDITS",
-          });
-        }
-        throw e;
-      }
-
       const isScheduled = Boolean(record.scheduledAt);
-      const pin = isScheduled ? null : generateCompletionPin(record.id);
-      if (pin) rememberCompletionPin(record.id, pin.pin);
-      let tx;
-      try {
-        tx = transition("MATCHING", "PROVIDER_ACCEPTED");
-      } catch (e) {
-        if (pin) clearCompletionPin(record.id);
-        await wallet.refund(provider.id, record.id, nextAmount).catch(() => undefined);
-        throw e;
-      }
-      const assigned = await store.tryAssignProvider(record.id, provider.id, {
-        status: tx.newStatus,
-        completionPinHash: pin?.pinHash,
-        completionPinExpiresAt: pin?.expiresAt,
+      const accepted: {
+        pin: ReturnType<typeof generateCompletionPin> | null;
+        assigned: Awaited<ReturnType<typeof store.tryAssignProvider>>;
+      } = { pin: null, assigned: null };
+      const acceptanceFailure = await withProviderAcceptanceLock(provider.id, async () => {
+        try {
+          await assertMonthlyRequestAllowance(provider.id);
+          await wallet.reserve(provider.id, record.id, nextAmount);
+        } catch (e) {
+          if (e instanceof MonthlyRequestLimitError) {
+            return res.status(409).json({ error: e.message, code: "MONTHLY_REQUEST_LIMIT" });
+          }
+          if (wallet.isInsufficientCreditsError(e)) {
+            return res.status(402).json({
+              error: "Majstor nema dovoljno kredita za rezervaciju. Sačekajte dopunu novčanika.",
+              code: "INSUFFICIENT_CREDITS",
+            });
+          }
+          throw e;
+        }
+
+        accepted.pin = isScheduled ? null : generateCompletionPin(record.id);
+        if (accepted.pin) rememberCompletionPin(record.id, accepted.pin.pin);
+        let tx;
+        try {
+          tx = transition("MATCHING", "PROVIDER_ACCEPTED");
+        } catch (e) {
+          if (accepted.pin) clearCompletionPin(record.id);
+          await wallet.refund(provider.id, record.id, nextAmount).catch(() => undefined);
+          throw e;
+        }
+        accepted.assigned = await store.tryAssignProvider(record.id, provider.id, {
+          status: tx.newStatus,
+          completionPinHash: accepted.pin?.pinHash,
+          completionPinExpiresAt: accepted.pin?.expiresAt,
+        });
+        if (!accepted.assigned) {
+          if (accepted.pin) clearCompletionPin(record.id);
+          await wallet.refund(provider.id, record.id, nextAmount).catch(() => undefined);
+          return res.status(409).json({ error: "Request already assigned" });
+        }
+        await recordRequestAcceptance(provider.id, record.id);
+        return null;
       });
-      if (!assigned) {
-        if (pin) clearCompletionPin(record.id);
-        await wallet.refund(provider.id, record.id, nextAmount).catch(() => undefined);
-        return res.status(409).json({ error: "Request already assigned" });
-      }
+      if (acceptanceFailure) return acceptanceFailure;
+      const pin = accepted.pin;
+      const assigned = accepted.assigned;
+      if (!assigned) return res.status(409).json({ error: "Request already assigned" });
 
       const pendingOffer = await store.findPendingOffer(record.id, provider.id);
       if (pendingOffer) {

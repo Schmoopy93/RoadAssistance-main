@@ -8,6 +8,7 @@ import ProviderDocuments from "./ProviderDocuments";
 import ManualLocationPicker from "./ManualLocationPicker";
 import LogoutIcon from "./LogoutIcon";
 import OfferPreviewModal from "./OfferPreviewModal";
+import SubscriptionPlans from "./SubscriptionPlans";
 import { ListFilterBar, ListPager, LIST_PAGE_SIZE, paginateItems } from "./listPager";
 import { applyTheme, loadTheme, toggleTheme, type AppTheme } from "./theme";
 import { useToast } from "./toast";
@@ -90,7 +91,7 @@ const DEFAULT_OG_IMAGE_ALT = "Krećem — majstori i lokalne usluge u Srbiji";
 const DEFAULT_LOGO_IMAGE = `${SITE_URL}/logo.png`;
 const OG_IMAGE_WIDTH = "1200";
 const OG_IMAGE_HEIGHT = "630";
-const PRIVATE_SEO_ROUTES = new Set(["dashboard", "requests", "calendar", "services", "wallet", "profile"]);
+const PRIVATE_SEO_ROUTES = new Set(["dashboard", "requests", "calendar", "services", "wallet", "profile", "plans"]);
 
 const ROUTE_SEO: Record<string, {
   title: string;
@@ -140,6 +141,10 @@ const ROUTE_SEO: Record<string, {
   profile: {
     title: "Profil — Krećem",
     description: "Profil majstora, veštine, područje rada i pretplata na Krećem.",
+  },
+  plans: {
+    title: "Planovi — Krećem",
+    description: "Planovi pretplate majstora na Krećem i izbor načina plaćanja.",
   },
 };
 
@@ -765,7 +770,7 @@ function nameFieldError(raw: string): string | null {
 type Mode = "driver" | "helper";
 type DriverScreen = "home" | "quote" | "waiting" | "booked" | "tracking" | "complete";
 type RequestFlowMode = "urgent" | "scheduled";
-type HelperDashboardTab = "overview" | "requests" | "calendar" | "services" | "wallet" | "profile";
+type HelperDashboardTab = "overview" | "requests" | "calendar" | "services" | "wallet" | "profile" | "plans";
 type PaymentMethod = "CASH";
 type TopupSimMethod = "CARD" | "IPS" | "BANK_TRANSFER";
 type TopupSimStep = "pay" | "details" | "processing" | "success";
@@ -825,6 +830,7 @@ interface HelperProfile {
   serviceRadiusKm: number;
   latitude?: number;
   longitude?: number;
+  subscriptionPlan?: "FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER";
 }
 
 interface HelperRequest {
@@ -1549,7 +1555,7 @@ function CatalogSearchPicker({
 }
 
 interface KrecemAppProps {
-  route: "home" | "about" | "cookies" | "login" | "dashboard" | "requests" | "calendar" | "services" | "wallet" | "profile";
+  route: "home" | "about" | "cookies" | "login" | "dashboard" | "requests" | "calendar" | "services" | "wallet" | "profile" | "plans";
 }
 
 export default function KrecemApp({ route }: KrecemAppProps) {
@@ -1664,6 +1670,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
   const viewedRequestIdsRef = useRef<Set<string>>(new Set());
   const [helperCustomerPhones, setHelperCustomerPhones] = useState<Record<string, string>>({});
   const [subscriptionPlan, setSubscriptionPlan] = useState<"FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER">("FREE_CREDITS");
+  const [subscriptionActiveTo, setSubscriptionActiveTo] = useState<string | null>(null);
+  const [subscriptionUsage, setSubscriptionUsage] = useState<{ acceptedThisMonth: number; limit: number | null } | null>(null);
   const [proposeAmount, setProposeAmount] = useState<number | "">("");
   const [proposeReason, setProposeReason] = useState("");
   const [locationSource, setLocationSource] = useState<"gps" | "fallback" | "manual">("fallback");
@@ -1924,6 +1932,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             : route === "services" ? "/dashboard/services"
               : route === "wallet" ? "/dashboard/wallet"
                 : route === "profile" ? "/dashboard/profile"
+                  : route === "plans" ? "/dashboard/plans"
                 : route === "dashboard" ? "/dashboard"
                   : `/${route}`;
     const url = `${SITE_URL}${path}`;
@@ -2054,6 +2063,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           : route === "services" ? "services"
             : route === "wallet" ? "wallet"
               : route === "profile" ? "profile"
+                : route === "plans" ? "plans"
                 : "overview"
     );
   }, [route]);
@@ -2343,7 +2353,8 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }) => {
       if (helperProfileRef.current?.workStatus !== "ONLINE_AVAILABLE") return;
       void (async () => {
-        await refreshOpenRequests();
+        const visible = await refreshOpenRequests();
+        if (!visible.some((item) => item.id === payload.requestId)) return;
         const label = categoryLabel(catalogJobsRef.current, payload.category);
         const amount = payload.quote?.amount != null
           ? payload.quote.amount.toLocaleString(APP_LOCALE)
@@ -2368,7 +2379,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       if (!scheduled && helperProfileRef.current.workStatus !== "ONLINE_AVAILABLE") {
         return;
       }
-      void refreshOpenRequests();
+      void (async () => {
+      const visible = await refreshOpenRequests();
+      if (!visible.some((item) => item.id === payload.requestId)) return;
       const serviceName = payload.service?.name?.trim() || "Zahtev";
       const price = payload.service?.priceRsd != null
         ? payload.service.priceRsd.toLocaleString(APP_LOCALE)
@@ -2379,6 +2392,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
           : (price ? `Novi zahtev: ${serviceName} · ${price} RSD` : `Novi zahtev: ${serviceName}`),
         payload.requestId
       );
+      })();
     });
 
     return () => {
@@ -2462,6 +2476,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     void refreshOpenRequests();
     const poll = setInterval(() => {
       void refreshOpenRequests();
+      void refreshSubscription();
     }, 2500);
     return () => clearInterval(poll);
   }, [mode, helperProfile?.id]);
@@ -2471,6 +2486,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     if (dashboardTab === "wallet" || dashboardTab === "overview") {
       void refreshWallet(helperProfile.id);
     }
+    void refreshSubscription();
     if (dashboardTab === "calendar") {
       void refreshHelperCalendar();
       void refreshHelperAvailability();
@@ -2889,20 +2905,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
   }
 
-  async function refreshOpenRequests() {
+  async function refreshOpenRequests(): Promise<OpenRequest[]> {
     try {
       const res = await fetch(`${API_URL}/api/v1/providers/me/offers`, {
         credentials: "include",
       });
-      if (!res.ok) return;
+      if (!res.ok) return openRequestsRef.current;
       const data = await res.json() as {
         offers: Array<{
           request: OpenRequest;
         }>;
       };
-      setOpenRequests(data.offers.map((offer) => offer.request));
+      const next = data.offers.map((offer) => offer.request);
+      setOpenRequests(next);
+      return next;
     } catch {
-      // Ignore transient network errors.
+      return openRequestsRef.current;
     }
   }
 
@@ -3330,8 +3348,17 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     try {
       const res = await fetch(`${API_URL}/api/v1/providers/me/subscription`, { credentials: "include" });
       if (!res.ok) return;
-      const data = await res.json() as { plan?: "FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER" };
+      const data = await res.json() as {
+        plan?: "FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER";
+        activeTo?: string | null;
+        acceptedThisMonth?: number;
+        limit?: number | null;
+      };
       if (data.plan) setSubscriptionPlan(data.plan);
+      setSubscriptionActiveTo(data.activeTo ?? null);
+      if (typeof data.acceptedThisMonth === "number") {
+        setSubscriptionUsage({ acceptedThisMonth: data.acceptedThisMonth, limit: data.limit ?? null });
+      }
     } catch {
       // keep current
     }
@@ -3892,18 +3919,22 @@ export default function KrecemApp({ route }: KrecemAppProps) {
     }
   }
 
-  async function saveSubscriptionPlan(plan: "FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER") {
+  async function saveSubscriptionPlan(
+    plan: "FREE_CREDITS" | "PRO_MONTHLY" | "ZONE_PARTNER",
+    paymentMethod?: "CARD" | "IPS" | "BANK_TRANSFER"
+  ): Promise<boolean> {
     setLoading(true);
     try {
       const res = await fetch(`${API_URL}/api/v1/providers/me/subscription`, {
         method: "PUT",
         headers: { "content-type": "application/json" },
         credentials: "include",
-        body: JSON.stringify({ plan }),
+        body: JSON.stringify(paymentMethod ? { plan, paymentMethod } : { plan }),
       });
       if (!res.ok) throw new Error(await readError(res));
-      const data = await res.json() as { plan: typeof plan };
+      const data = await res.json() as { plan: typeof plan; activeTo?: string | null };
       setSubscriptionPlan(data.plan);
+      setSubscriptionActiveTo(data.activeTo ?? null);
       if (helperProfile) await refreshWallet(helperProfile.id);
       toast.success(
         plan === "FREE_CREDITS"
@@ -3912,8 +3943,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             ? "PRO mesečni plan aktiviran (bonus krediti + bolji rang)."
             : "Zone partner plan aktiviran (bonus krediti + prioritet u zoni)."
       );
+      return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Aktivacija plana nije uspela.");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -4231,9 +4264,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
       })
     : [];
 
-  const inboxList = (helperOnline
-    ? openRequests
-    : openRequests.filter((item) => Boolean(item.scheduledAt))
+  const monthlyLimitReached =
+    subscriptionPlan === "FREE_CREDITS"
+    && subscriptionUsage?.limit != null
+    && subscriptionUsage.acceptedThisMonth >= subscriptionUsage.limit;
+  const inboxList = (monthlyLimitReached
+    ? []
+    : helperOnline
+      ? openRequests
+      : openRequests.filter((item) => Boolean(item.scheduledAt))
   ).filter((item) => {
     if (inboxKindFilter === "urgent") return !item.scheduledAt;
     if (inboxKindFilter === "scheduled") return Boolean(item.scheduledAt);
@@ -5074,7 +5113,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         className="provider-choice__avatar"
                       />
                       <span className="provider-choice__copy">
-                        <strong>{provider.name}</strong>
+                        <strong>
+                          {provider.name}
+                          {provider.subscriptionPlan === "ZONE_PARTNER" && (
+                            <span className="zone-partner-badge">Zone partner</span>
+                          )}
+                        </strong>
                         <small>
                           {providerRoleLabel(provider.type, provider.tier)}
                           {provider.serviceArea ? ` · ${provider.serviceArea}` : ""}
@@ -5123,7 +5167,12 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 />
                 <div>
                   <span className="form-kicker">Profil majstora</span>
-                  <h2 id="request-modal-title">{selectedProviderService.provider.name}</h2>
+                  <h2 id="request-modal-title">
+                    {selectedProviderService.provider.name}
+                    {selectedProviderService.provider.subscriptionPlan === "ZONE_PARTNER" && (
+                      <span className="zone-partner-badge">Zone partner</span>
+                    )}
+                  </h2>
                   <p>
                     {providerRoleLabel(selectedProviderService.provider.type, selectedProviderService.provider.tier)}
                     {selectedProviderService.provider.serviceArea ? ` · ${selectedProviderService.provider.serviceArea}` : ""}
@@ -5694,7 +5743,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
             </div>
             <p>
               Cena je fiksna pre slanja zahteva. Klijent plaća majstoru gotovinom na licu mesta;
-              platforma skida proviziju sa majstorskih kredita kad se usluga završi.
+              na besplatnom planu platforma skida proviziju sa majstorskih kredita kad se usluga završi. PRO i Zone partner nemaju proviziju.
             </p>
             <ul className="about-pay-grid">
               <li>
@@ -5703,7 +5752,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
               </li>
               <li>
                 <strong>Krediti majstora</strong>
-                <span>Pri prihvatanju se rezerviše provizija (~15%, min. 200 RSD); po završetku se skida.</span>
+                <span>Na besplatnom planu pri prihvatanju se rezerviše provizija (15%, najmanje 200 RSD); po završetku se skida. PRO i Zone partner nemaju proviziju.</span>
               </li>
               <li>
                 <strong>Bez zaobilaženja</strong>
@@ -6359,6 +6408,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   ["services", "Usluge", "04"],
                   ["wallet", "Novčanik", "05"],
                   ["profile", "Profil", "06"],
+                  ["plans", "Planovi", "07"],
                 ] as const).map(([tab, label, number]) => (
                   <button
                     key={tab}
@@ -6367,7 +6417,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   >
                     <span>{number}</span>
                     <em>{label}</em>
-                    {tab === "overview" && openRequests.length > 0 && (
+                    {tab === "overview" && !monthlyLimitReached && openRequests.length > 0 && (
                       <b className="dashboard-nav__badge" aria-label={`${openRequests.length} novih poslova`}>
                         {openRequests.length > 9 ? "9+" : openRequests.length}
                       </b>
@@ -6388,7 +6438,15 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     services: "Usluge i cene",
                     wallet: "Novčanik",
                     profile: "Profil",
+                    plans: "Planovi",
                   } as const)[dashboardTab]}</h2>
+                  <button
+                    type="button"
+                    className="dashboard-header__plan"
+                    onClick={() => navigate("/dashboard/plans")}
+                  >
+                    Trenutni plan: {subscriptionPlan === "PRO_MONTHLY" ? "PRO" : subscriptionPlan === "ZONE_PARTNER" ? "Zone partner" : "Besplatni"}
+                  </button>
                 </div>
                 <div className="dashboard-header__actions">
                   <button
@@ -6404,7 +6462,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                 </div>
               </header>
 
-              {helperOnline && openRequests.length > 0 && dashboardTab !== "overview" && (
+              {helperOnline && !monthlyLimitReached && openRequests.length > 0 && dashboardTab !== "overview" && (
                 <div className="inbox-alert-banner" role="status">
                   <div>
                     <strong>
@@ -6530,7 +6588,10 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         <span className="form-kicker">Stižu vam</span>
                         <h3>Oglasi klijenata</h3>
                         <p className="dashboard-card__lede">
-                          Pregledajte opis i fotografije, pa prihvatite ili predložite korekciju. Prihvatanje rezerviše kredite.
+                          Pregledajte opis i fotografije, pa prihvatite ili predložite korekciju.
+                          {subscriptionPlan === "FREE_CREDITS"
+                            ? " Na besplatnom planu prihvatanje rezerviše proviziju iz kredita."
+                            : " Na vašem planu nema provizije na poslove."}
                         </p>
                       </div>
                       <button className="icon-button" onClick={() => void refreshOpenRequests()} aria-label="Osveži nove poslove">↻</button>
@@ -6560,7 +6621,18 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                         <p>Objavite bar jednu aktivnu uslugu da vas klijenti vide.</p>
                       </div>
                     )}
-                    {helperOnline && !needsHelperSetup && openRequests.length === 0 && (
+                    {monthlyLimitReached ? (
+                      <div className="empty-state empty-state--premium">
+                        <strong>Dostignuto je mesečno ograničenje besplatnog plana</strong>
+                        <p>
+                          Ovog meseca ste prihvatili {subscriptionUsage.acceptedThisMonth} od {subscriptionUsage.limit} poslova.
+                          Novi oglasi su skriveni do sledećeg meseca. Za neograničeno primanje zahteva izaberite PRO ili Zone partner.
+                        </p>
+                        <button className="btn btn--primary" onClick={() => navigate("/dashboard/plans")}>
+                          Pogledaj planove
+                        </button>
+                      </div>
+                    ) : helperOnline && !needsHelperSetup && openRequests.length === 0 && (
                       <div className="empty-state empty-state--premium">
                         <strong>Nema novih oglasa</strong>
                         <p>Ostanite dostupni — novi poslovi će se pojaviti ovde.</p>
@@ -7244,14 +7316,23 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       <span className="form-kicker">Javni profil</span>
                       <h3>{profileName.trim() || helperProfile.name}</h3>
                       <p className="profile-hero__role">{providerRoleLabel(helperProfile.type, helperProfile.tier)}</p>
-                      <div className="profile-hero__meta">
-                        <span>{helperOnline ? "Dostupan" : "Nedostupan"}</span>
-                        <i />
-                        <span>
-                          {formatProviderRating(helperProfile.ratingAverage, helperProfile.ratingCount)}
-                        </span>
-                        <i />
-                        <span>{profileRadius} km</span>
+                      <div className="profile-hero__status">
+                        <button
+                          type="button"
+                          className="profile-hero__plan"
+                          onClick={() => navigate("/dashboard/plans")}
+                        >
+                          Plan: {subscriptionPlan === "PRO_MONTHLY" ? "PRO" : subscriptionPlan === "ZONE_PARTNER" ? "Zone partner" : "Besplatni"}
+                        </button>
+                        <div className="profile-hero__meta">
+                          <span>{helperOnline ? "Dostupan" : "Nedostupan"}</span>
+                          <i />
+                          <span>
+                            {formatProviderRating(helperProfile.ratingAverage, helperProfile.ratingCount)}
+                          </span>
+                          <i />
+                          <span>{profileRadius} km</span>
+                        </div>
                       </div>
                       {profileServiceArea.trim() && (
                         <p className="profile-hero__area">{profileServiceArea.trim()}</p>
@@ -7373,31 +7454,6 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     </section>
 
                     <ProviderDocuments />
-
-                    <section className="dashboard-card">
-                      <div className="dashboard-card__head">
-                        <div>
-                          <span className="form-kicker">Pretplata</span>
-                          <h3>Plan i vidljivost</h3>
-                        </div>
-                      </div>
-                      <p className="note">
-                        Prihod Krećema je na kreditima i pretplati, ne na kešu sa terena. PRO i Zone plan
-                        daju bonus kredite i bolji rang u katalogu.
-                      </p>
-                      <p className="note">Aktivan plan: <strong>{subscriptionPlan}</strong></p>
-                      <div className="subscription-actions">
-                        <button className="btn btn--ghost btn--sm" disabled={loading || subscriptionPlan === "FREE_CREDITS"} onClick={() => void saveSubscriptionPlan("FREE_CREDITS")}>
-                          Besplatni
-                        </button>
-                        <button className="btn btn--secondary btn--sm" disabled={loading || subscriptionPlan === "PRO_MONTHLY"} onClick={() => void saveSubscriptionPlan("PRO_MONTHLY")}>
-                          PRO mesečni
-                        </button>
-                        <button className="btn btn--primary btn--sm" disabled={loading || subscriptionPlan === "ZONE_PARTNER"} onClick={() => void saveSubscriptionPlan("ZONE_PARTNER")}>
-                          Zone partner
-                        </button>
-                      </div>
-                    </section>
                   </div>
                 </div>
               )}
@@ -7409,7 +7465,9 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                       <span className="form-kicker">Krediti · gotovina na terenu</span>
                       <h3>Novčanik</h3>
                       <p className="dashboard-card__lede">
-                        Klijent plaća gotovinom. Platforma rezerviše proviziju iz kredita (RESERVE → CAPTURE).
+                        {subscriptionPlan === "FREE_CREDITS"
+                          ? "Klijent plaća gotovinom. Na besplatnom planu platforma rezerviše proviziju iz kredita (RESERVE → CAPTURE)."
+                          : "Klijent plaća gotovinom. Na vašem planu nema provizije na poslove."}
                       </p>
                     </div>
                     <span className="status-chip status-chip--warn">DEMO dopuna</span>
@@ -7430,17 +7488,26 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                     </div>
                   </div>
                   <p className="wallet-card__note">
-                    RESERVE pri prihvatanju (~15%, min. 200 RSD). CAPTURE (provizija) po COMPLETED.
-                    REFUND samo kad state machine dozvoli.
-                    Primer:{" "}
-                    {(() => {
-                      const sample =
-                        providerServices.find((item) => item.active)?.priceRsd
-                        ?? providerServices[0]?.priceRsd
-                        ?? 3000;
-                      return `${sample.toLocaleString(APP_LOCALE)} RSD → ${commissionEstimate(sample).toLocaleString(APP_LOCALE)} RSD`;
-                    })()}
-                    .
+                    {subscriptionPlan === "FREE_CREDITS" ? (
+                      <>
+                        Besplatni plan: provizija 15%, najmanje 200 RSD, rezerviše se pri prihvatanju i skida po završetku.
+                        Provizija se obračunava prema planu koji je aktivan u trenutku završetka posla.
+                        Primer:{" "}
+                        {(() => {
+                          const sample =
+                            providerServices.find((item) => item.active)?.priceRsd
+                            ?? providerServices[0]?.priceRsd
+                            ?? 3000;
+                          return `${sample.toLocaleString(APP_LOCALE)} RSD → ${commissionEstimate(sample).toLocaleString(APP_LOCALE)} RSD`;
+                        })()}
+                        .
+                      </>
+                    ) : (
+                      <>
+                        Plan {subscriptionPlan === "PRO_MONTHLY" ? "PRO" : "Zone partner"}: nema provizije na poslove.
+                        Provizija se obračunava prema planu koji je aktivan u trenutku završetka posla.
+                      </>
+                    )}
                   </p>
                   <p className="wallet-card__warn">
                     Telefon klijenta je zaključan do ASSIGNED. Dogovor van aplikacije = rizik za flag naloga.
@@ -7513,13 +7580,25 @@ export default function KrecemApp({ route }: KrecemAppProps) {
                   )}
                 </section>
               )}
+
+              {dashboardTab === "plans" && helperProfile && (
+                <SubscriptionPlans
+                  activePlan={subscriptionPlan}
+                  activeTo={subscriptionActiveTo}
+                  acceptedThisMonth={subscriptionUsage?.acceptedThisMonth}
+                  monthlyLimit={subscriptionUsage?.limit}
+                  providerId={helperProfile.id}
+                  busy={loading}
+                  onActivate={saveSubscriptionPlan}
+                />
+              )}
             </div>
           </section>
         )}
       </main>
 
       {(() => {
-        const preview = expandedInboxId
+        const preview = expandedInboxId && !monthlyLimitReached
           ? openRequests.find((item) => item.id === expandedInboxId)
           : undefined;
         if (!preview) return null;
@@ -8056,7 +8135,7 @@ export default function KrecemApp({ route }: KrecemAppProps) {
         document.body
       )}
 
-      {!["dashboard", "requests", "calendar", "services", "wallet", "profile"].includes(route) &&
+      {!["dashboard", "requests", "calendar", "services", "wallet", "profile", "plans"].includes(route) &&
         !(mode === "driver" && screen !== "home") && (
         <footer className="site-footer">
           <div className="site-footer__inner">

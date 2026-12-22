@@ -147,6 +147,7 @@ export const quoteRevisionDecisionSchema = z.object({
 export const providerSubscriptionSchema = z.object({
   plan: z.enum(["FREE_CREDITS", "PRO_MONTHLY", "ZONE_PARTNER"]),
   activeTo: z.string().datetime({ offset: true }).optional(),
+  paymentMethod: z.enum(["CARD", "IPS", "BANK_TRANSFER"]).optional(),
   zoneCode: z.string().trim().max(100).optional()
 });
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { providerHasCommission } from "./subscription-plan.service.js";
 
 export type LedgerEntryType =
   | "TOPUP"
@@ -346,8 +347,11 @@ export async function reserve(
   requestId: string,
   quoteAmountRsd: number
 ): Promise<WalletSnapshot> {
-  const commission = commissionFor(quoteAmountRsd);
   const store = await getRepository();
+  if (!(await providerHasCommission(providerId))) {
+    return store.getSnapshot(providerId);
+  }
+  const commission = commissionFor(quoteAmountRsd);
   return store.execute(providerId, `reserve:${requestId}`, (wallet) => {
     if (wallet.availableCredits < commission) {
       throw new InsufficientCreditsError(
@@ -367,26 +371,75 @@ export async function reserve(
   });
 }
 
+async function reservedForRequest(providerId: string, requestId: string): Promise<number> {
+  const entries = await getLedgerForProvider(providerId);
+  const related = entries.filter((entry) => entry.requestId === requestId);
+  const reserved = related
+    .filter((entry) => entry.entryType === "RESERVE")
+    .reduce((sum, entry) => sum - entry.amountRsd, 0);
+  const released = related
+    .filter((entry) => entry.entryType === "CAPTURE" || entry.entryType === "REFUND")
+    .reduce((sum, entry) => sum + Math.abs(entry.amountRsd), 0);
+  return Math.max(0, reserved - released);
+}
+
 export async function capture(
   providerId: string,
   requestId: string,
   quoteAmountRsd: number
 ): Promise<WalletSnapshot> {
-  const commission = commissionFor(quoteAmountRsd);
   const store = await getRepository();
+  const reserved = await reservedForRequest(providerId, requestId);
+  if (!(await providerHasCommission(providerId))) {
+    if (reserved === 0) return store.getSnapshot(providerId);
+    return store.execute(providerId, `refund:${requestId}:plan`, (wallet) => ({
+      entryType: "REFUND",
+      amountRsd: reserved,
+      availableCredits: wallet.availableCredits + reserved,
+      reservedCredits: Math.max(0, wallet.reservedCredits - reserved),
+      requestId,
+      note: `Povraćaj rezervacije jer plaćeni plan nema proviziju za zahtev ${requestId}`,
+    }));
+  }
+
+  if (reserved > 0) {
+    return store.execute(providerId, `capture:${requestId}`, (wallet) => {
+      if (wallet.reservedCredits < reserved) {
+        throw new InvalidWalletStateError(
+          `Cannot capture ${reserved} RSD; only ${wallet.reservedCredits} RSD is reserved`
+        );
+      }
+      return {
+        entryType: "CAPTURE",
+        amountRsd: -reserved,
+        availableCredits: wallet.availableCredits,
+        reservedCredits: wallet.reservedCredits - reserved,
+        requestId,
+        note: `Provizija skinuta po završetku zahteva ${requestId}`,
+      };
+    });
+  }
+
+  const entries = await getLedgerForProvider(providerId);
+  const settled = entries.some(
+    (entry) =>
+      entry.requestId === requestId &&
+      (entry.entryType === "CAPTURE" || entry.entryType === "REFUND" || entry.entryType === "RESERVE")
+  );
+  if (settled) return store.getSnapshot(providerId);
+
+  const commission = commissionFor(quoteAmountRsd);
   return store.execute(providerId, `capture:${requestId}`, (wallet) => {
-    if (wallet.reservedCredits < commission) {
-      throw new InvalidWalletStateError(
-        `Cannot capture ${commission} RSD; only ${wallet.reservedCredits} RSD is reserved`
-      );
+    if (wallet.availableCredits < commission) {
+      throw new InsufficientCreditsError(providerId, commission, wallet.availableCredits);
     }
     return {
       entryType: "CAPTURE",
       amountRsd: -commission,
-      availableCredits: wallet.availableCredits,
-      reservedCredits: wallet.reservedCredits - commission,
+      availableCredits: wallet.availableCredits - commission,
+      reservedCredits: wallet.reservedCredits,
       requestId,
-      note: `Provizija skinuta po završetku zahteva ${requestId}`,
+      note: `Provizija skinuta po završetku zahteva ${requestId} na besplatnom planu`,
     };
   });
 }
@@ -396,8 +449,11 @@ export async function refund(
   requestId: string,
   quoteAmountRsd: number
 ): Promise<WalletSnapshot> {
-  const commission = commissionFor(quoteAmountRsd);
   const store = await getRepository();
+  const commission = await reservedForRequest(providerId, requestId);
+  if (commission === 0) {
+    return store.getSnapshot(providerId);
+  }
   return store.execute(providerId, `refund:${requestId}`, (wallet) => {
     if (wallet.reservedCredits < commission) {
       throw new InvalidWalletStateError(
@@ -421,6 +477,9 @@ export async function topUpReserve(
   previousQuoteAmountRsd: number,
   nextQuoteAmountRsd: number
 ): Promise<WalletSnapshot> {
+  if (!(await providerHasCommission(providerId))) {
+    return getWalletSnapshot(providerId);
+  }
   const previous = commissionFor(previousQuoteAmountRsd);
   const next = commissionFor(nextQuoteAmountRsd);
   const delta = next - previous;
